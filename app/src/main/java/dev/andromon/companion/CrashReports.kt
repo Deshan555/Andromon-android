@@ -18,11 +18,18 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Only here to switch the crash reports on before anything else runs. */
+/** Switches the crash reports on before anything else runs, and starts loading the settings files. */
 class App : Application() {
+    private companion object {
+        val WARM_PREFS = listOf("settings", "freezer", "battery_saver", "power_watch", "link_stats", LinkLock.FILE)
+    }
+
     override fun onCreate() {
         super.onCreate()
         CrashReports.install(this)
+        // Start reading the settings files now: Android loads each one on a thread of its own when it
+        // is first opened, so the first screen and the link find them ready instead of waiting on disk.
+        for (name in WARM_PREFS) getSharedPreferences(name, MODE_PRIVATE)
         // Debug builds only: log disk and network use on the main thread (it makes the app stutter)
         // and leaked resources, as "StrictMode policy violation" in logcat. Release builds skip it.
         if (BuildConfig.DEBUG) {

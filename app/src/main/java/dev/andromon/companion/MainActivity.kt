@@ -101,8 +101,13 @@ class MainActivity : Activity() {
         // Allowed: the activity is in the foreground. Andromon's autostart always starts it.
         if (Prefs.startLinkOnOpen(this) || autostart) CompanionService.start(this)
         ui = Ui(this)
-        BatteryLog.schedule(this) // battery history keeps sampling while the app is closed
-        PowerWatch.sync(this) // the "Battery watch" service, only when an automatic freeze/saver option is on
+        // Off the main thread: both read settings files and talk to system services, which held up
+        // the first screen. The app is in the foreground, so the watch service may still start.
+        val app = applicationContext
+        kotlin.concurrent.thread(name = "startup-schedules") {
+            BatteryLog.schedule(app) // battery history keeps sampling while the app is closed
+            PowerWatch.sync(app) // the "Battery watch" service, only when an automatic freeze/saver option is on
+        }
 
         scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
