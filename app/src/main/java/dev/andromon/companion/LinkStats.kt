@@ -264,6 +264,7 @@ internal object LinkStats {
             "notif" -> if (method == "notif.list") null else "Answered a notification"
             "player" -> if (method == "player.control") "Controlled media playback" else null
             "stats" -> "Read statistics"
+            "wallpaper" -> if (method == "wallpaper.set") "Changed the wallpaper" else if (method == "wallpaper.get") "Read the wallpaper" else null
             else -> null
         }
     }

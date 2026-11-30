@@ -33,6 +33,8 @@
     <!-- Phone links › Find my phone (Links.kt): vibrate while ringing, and show the "Found it"
          screen over the lock screen -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Wallpapers & tones page on the PC: set a picture from the computer as the wallpaper (Wallpaper.kt) -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- PC link lock (LinkLock.kt, UnlockActivity.kt): unlock with a fingerprint or face through
          Android's own BiometricPrompt, when the person chose to. The app never sees the biometric. -->

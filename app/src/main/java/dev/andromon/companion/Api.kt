@@ -49,6 +49,7 @@ class Api(private val ctx: Context) {
             method.startsWith("push.") || method.startsWith("clip.") || method.startsWith("phone.") -> Links.call(ctx, method, p)
             method.startsWith("player.") -> Player.call(ctx, method, p)
             method.startsWith("stats.") -> AppStats.call(ctx, method, p) // Stats screen figures (AppStats.kt, LinkStats.kt)
+            method.startsWith("wallpaper.") -> Wallpaper(ctx).call(method, p) // Wallpapers & tones page on the PC (Wallpaper.kt)
             else -> throw IllegalArgumentException("Unknown method: $method")
         }
     }
