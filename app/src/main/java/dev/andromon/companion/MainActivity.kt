@@ -155,6 +155,11 @@ class MainActivity : Activity() {
     /** The welcome tour opens once the splash is over and the app is in the foreground. */
     private var tourPending = false
     private var resumed = false
+    /** Set while the screen can't be seen (onStop until onStart). */
+    private var hidden = false
+    /** Andromon's autostart arrived for the activity that was already there: start the link on resume. */
+    private var autostartOnResume = false
+    private var hideAfterAutostart = false
 
     /** The splash's five seconds are up: the tour comes next on the first start, else the app. */
     private fun splashDone() {
@@ -196,14 +201,29 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        hidden = false
+    }
+
     override fun onStop() {
         super.onStop()
+        hidden = true
         // Covered by the tour: the finished splash can go without anyone seeing the app flash under it.
         splash?.let { if (!it.showing) { it.removeNow(); splash = null } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Andromon on the PC opens the app with autostart when it can't reach the link, for example after
+        // it stopped the link on disconnect. When the activity is still there, onCreate doesn't run, so
+        // the link is started here (on resume, in the foreground). Taken once: a recreated activity gets
+        // the same intent back.
+        if (intent.getBooleanExtra("autostart", false)) {
+            intent.removeExtra("autostart")
+            autostartOnResume = true
+            hideAfterAutostart = hidden // the person wasn't looking at the app: step back out of the way
+        }
         setIntent(intent)
         openRequested(intent)
     }
@@ -286,6 +306,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (autostartOnResume) {
+            autostartOnResume = false
+            CompanionService.start(this)
+            if (hideAfterAutostart) moveTaskToBack(true)
+        }
         if (tourPending && splash?.showing == false) openTour()
         // Accepted from the notification: answer now that we're in the foreground (Direct link needs it).
         acceptOnResume?.let { WifiReceive.respond(it, true) }
