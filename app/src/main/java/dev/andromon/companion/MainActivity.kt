@@ -24,7 +24,7 @@ import android.window.OnBackInvokedDispatcher
 
 /**
  * The app's only activity. Opening it (or Andromon starting it with --ez autostart true)
- * starts the PC link service. A floating bottom bar switches between PC link
+ * starts the PC link service. A bottom bar docked to the screen edge switches between PC link
  * (where the app opens), Transfer, Tools, Stats and Settings; every other tool opens from its
  * tile on Tools and highlights Tools in the bar.
  */
@@ -36,15 +36,11 @@ class MainActivity : Activity() {
          * names still work: "Home" opens Tools, "Receive" and "Send" open Transfer on that side.
          */
         const val EXTRA_SCREEN = "screen"
-        /** Height of the floating bottom bar (a pill). */
+        /** Bottom bar height above the system navigation bar. */
         private const val NAV_H = 68
-        /** Space between the bar and the screen's sides, and between the bar and the system navigation bar. */
-        private const val NAV_SIDE = 16
-        private const val NAV_BOTTOM = 12
-        /** On wide screens (tablets, landscape) the bar stays this wide, centred. */
-        private const val NAV_MAX_W = 480
+        private const val NAV_GAP = 0
         /** Height of the dock above the bottom bar (a screen's sticky main button, e.g. Send). */
-        private const val DOCK_H = 76
+        private const val DOCK_H = 104
         /** Screen names from earlier versions, still used by notifications, tiles and automation. */
         private val ALIASES = mapOf("Home" to "Tools", "Receive" to "Transfer", "Send" to "Transfer")
         /** Intent extra: a Wi‑Fi receive request to accept once the app is on screen. */
@@ -72,10 +68,6 @@ class MainActivity : Activity() {
     /** Where Back goes: the screens opened on the way here (only tool screens are remembered). */
     private val history = ArrayDeque<Int>()
     private lateinit var dock: FrameLayout
-    /** Strips in the page colour behind the status bar and the system navigation bar, so the page
-     *  scrolling on underneath doesn't run into the clock or the navigation buttons. */
-    private lateinit var topScrim: View
-    private lateinit var bottomScrim: View
     private var current = -1
     private var bars = listOf(0, 0, 0, 0)
     private var imeBottom = 0
@@ -124,16 +116,12 @@ class MainActivity : Activity() {
         nav = buildNav()
         root = FrameLayout(this).apply {
             addView(scroll, FrameLayout.LayoutParams(-1, -1))
-            topScrim = View(this@MainActivity)
-            bottomScrim = View(this@MainActivity)
-            addView(topScrim, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
-            addView(bottomScrim, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
             dock = FrameLayout(this@MainActivity).apply {
                 visibility = View.GONE
                 setBackgroundColor(ui.color(R.color.bg))
             }
             addView(dock, FrameLayout.LayoutParams(-1, ui.dp(DOCK_H), Gravity.BOTTOM))
-            addView(nav, FrameLayout.LayoutParams(-1, ui.dp(NAV_H), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            addView(nav, FrameLayout.LayoutParams(-1, ui.dp(NAV_H + NAV_GAP), Gravity.BOTTOM))
         }
         // Draw behind the system bars and pad the content by their size instead.
         root.setOnApplyWindowInsetsListener { _, insets ->
@@ -386,8 +374,6 @@ class MainActivity : Activity() {
         applyInsets()
         // Colour-blocked screens: each one paints the whole window in its own colour.
         root.setBackgroundColor(ui.color(screen.navColor))
-        topScrim.setBackgroundColor(ui.color(screen.navColor))
-        bottomScrim.setBackgroundColor(ui.color(screen.navColor))
         val tab = tabOf(index)
         for (item in navItems) {
             val active = item.screen == tab
@@ -403,15 +389,18 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Dark pill floating above the system navigation bar, with the page scrolling on underneath it:
-     * one icon and label per main screen, evenly spaced, the open one's icon on a white pill. Tapping
-     * the open item again scrolls its screen back to the top.
+     * Dark bar docked to the bottom edge, full width with rounded top corners (it runs on behind the
+     * system navigation bar): one icon and label per main screen, evenly spaced, the open one's icon
+     * on a white pill. Tapping the open item again scrolls its screen back to the top.
      */
     private fun buildNav(): FrameLayout {
         val bar = ui.row {
-            background = ui.rounded(ui.color(R.color.nav_bg), NAV_H / 2) // a pill: fully rounded ends
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(6), 0, ui.dp(6), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(ui.color(R.color.nav_bg))
+                val r = ui.dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            gravity = Gravity.TOP
         }
         navBar = bar
         val box = FrameLayout(this)
@@ -437,7 +426,7 @@ class MainActivity : Activity() {
                 setOnClickListener { onNavTap(i) }
                 addView(icon, LinearLayout.LayoutParams(ui.dp(56), ui.dp(32)))
                 addView(label, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(4) })
-            }, LinearLayout.LayoutParams(0, ui.dp(NAV_H - 8), 1f))
+            }, LinearLayout.LayoutParams(0, ui.dp(NAV_H - 8), 1f).apply { topMargin = ui.dp(4) })
         }
         return box
     }
@@ -481,28 +470,19 @@ class MainActivity : Activity() {
         val (l, t, r, b) = bars
         val keyboard = imeBottom > b
         nav.visibility = if (keyboard) View.GONE else View.VISIBLE
-        // Floating: a pill NAV_SIDE from the sides and NAV_BOTTOM above the system navigation bar, no
-        // wider than NAV_MAX_W. The page scrolls on underneath and around it.
-        val width = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val side = maxOf(ui.dp(NAV_SIDE), (width - l - r - ui.dp(NAV_MAX_W)) / 2)
-        (nav.layoutParams as FrameLayout.LayoutParams).apply {
-            height = ui.dp(NAV_H)
-            setMargins(side + l, 0, side + r, b + ui.dp(NAV_BOTTOM))
-        }
+        // Docked: full width, flush with the bottom edge; the bar grows by the system bar's height.
+        // Docked: flush with the bottom edge; the bar grows by the system bar's height.
+        nav.layoutParams.height = ui.dp(NAV_H + NAV_GAP) + b
+        navBar.setPadding(ui.dp(8) + l, 0, ui.dp(8) + r, b)
         nav.requestLayout()
-        topScrim.layoutParams.height = t
-        bottomScrim.layoutParams.height = if (keyboard) 0 else b
-        topScrim.requestLayout(); bottomScrim.requestLayout()
-        val barTop = b + ui.dp(NAV_BOTTOM + NAV_H) // from the bottom edge
         val docked = ::dock.isInitialized && dock.visibility == View.VISIBLE && !keyboard
         if (::dock.isInitialized) {
             dock.visibility = if (dock.childCount > 0 && !keyboard) View.VISIBLE else View.GONE
-            // Right above the bar: the screen's main button, on the page colour so text scrolls under it.
-            (dock.layoutParams as FrameLayout.LayoutParams).bottomMargin = barTop
-            dock.setPadding(ui.dp(20) + l, 0, ui.dp(20) + r, ui.dp(8))
+            (dock.layoutParams as FrameLayout.LayoutParams).bottomMargin = ui.dp(NAV_H + NAV_GAP) + b - ui.dp(24)
+            dock.setPadding(ui.dp(20) + l, 0, ui.dp(20) + r, ui.dp(34))
             dock.requestLayout()
         }
-        val bottom = if (keyboard) imeBottom + ui.dp(24) else barTop + ui.dp(20) + if (docked) ui.dp(DOCK_H) else 0
+        val bottom = if (keyboard) imeBottom + ui.dp(24) else b + ui.dp(NAV_H + NAV_GAP + 20) + if (docked) ui.dp(DOCK_H - 24) else 0
         // 20dp sides leave room for the cards' soft shadows.
         if (current >= 0) screens[current].view.setPadding(ui.dp(20) + l, ui.dp(16) + t, ui.dp(20) + r, bottom)
     }
@@ -515,16 +495,16 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            // Dark system-bar icons in light mode, light ones in dark mode: with the bottom bar floating,
-            // the navigation bar sits on the page, like the status bar.
+            // Dark status-bar icons in light mode; the navigation bar always sits on the dark bottom
+            // bar, so its icons stay light.
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (night) 0 else mask, mask)
+            window.insetsController?.setSystemBarsAppearance(
+                if (night) 0 else WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS, mask) // nav icons stay light: they sit on the dark bar
         } else {
             var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            if (!night) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-                (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+            if (!night) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
             window.decorView.systemUiVisibility = flags
         }
     }
