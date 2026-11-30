@@ -1,0 +1,1 @@
+Version 2.0.0 (build 12). Works with Andromon 2.0 on the computer: set wallpapers and ringtones from the PC, a reworked Transfer screen, and Report a bug and Send feedback on their own page in Settings.

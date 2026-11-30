@@ -18,10 +18,10 @@ android {
         targetSdk = 36
         // Keep in sync with COMPANION_VERSION in pc/src/app.js
         versionCode = 38
-        versionName = "1.0.5"
+        versionName = "2.0.0"
         // The release's build number, shown next to the version (Settings › About, Tools). Separate from
         // versionCode, which only goes up and is what Android and the PC compare.
-        buildConfigField("int", "BUILD_NUMBER", "11")
+        buildConfigField("int", "BUILD_NUMBER", "12")
     }
 
     // Release signing. The release workflow (.github/workflows/android.yml), or anyone building by
