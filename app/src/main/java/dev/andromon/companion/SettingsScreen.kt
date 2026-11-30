@@ -198,7 +198,23 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
             privileged.addTo(this)
         }
 
-        page("about", R.drawable.ic_info, "About", "Version, feedback, your data and licences") {
+        // Feedback.kt: opens GitHub with the text and versions filled in; nothing is sent from the app.
+        // The same page as the desktop app's Settings › Feedback.
+        page("feedback", R.drawable.ic_message, "Feedback", "Report a bug or share an idea") {
+            addView(ui.glassCard(6) {
+                valueRow(R.drawable.ic_bug, "Report a bug", "Something doesn't work? Tell us what happened") { Feedback.bug(host) }.text = ""
+                valueRow(R.drawable.ic_message, "Send feedback", "Ideas, likes and dislikes, as a discussion everyone can read and reply to") { Feedback.feedback(host) }.text = ""
+                valueRow(R.drawable.ic_warning, "Crash reports", "Kept on this phone; you decide whether to share one") { CrashReports.show(host) }.text = ""
+            }, ui.lp(top = 20))
+            addView(ui.section("How it's sent"), ui.lp(top = 26))
+            addView(ui.glassCard(6) {
+                UiRows(host, ui).note(this, "Through GitHub, by you: the form opens github.com in your browser with your text filled in. " +
+                    "Nothing is sent until you press Submit there, with your own GitHub account. No names, numbers or " +
+                    "messages from this phone are included.")
+            }, ui.lp(top = 12))
+        }
+
+        page("about", R.drawable.ic_info, "About", "Version, updates, your data and licences") {
             addView(ui.glassCard(6) {
                 val version = runCatching { host.packageManager.getPackageInfo(host.packageName, 0).versionName }.getOrNull()
                 valueRow(R.drawable.ic_desktop, "Andromon Companion", "Helper app for Andromon on your computer", null).text =
@@ -209,10 +225,6 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
                     "Once a day when the app opens. Nothing is installed without asking") { on -> Updates.setAuto(host, on) }
                 valueRow(R.drawable.ic_info, "Welcome tour", "What the app does, in eight pages") { OnboardingActivity.open(host) }.text = ""
                 valueRow(R.drawable.ic_shield, "Your data", "What the app reads and where it goes") { showPrivacy() }.text = ""
-                // Feedback.kt: opens GitHub with the text and versions filled in; nothing is sent from the app.
-                valueRow(R.drawable.ic_bug, "Report a bug", "Something doesn't work? Tell us on GitHub") { Feedback.bug(host) }.text = ""
-                valueRow(R.drawable.ic_message, "Send feedback", "Ideas, likes and dislikes, on GitHub") { Feedback.feedback(host) }.text = ""
-                valueRow(R.drawable.ic_warning, "Crash reports", "Kept on this phone; you decide whether to share one") { CrashReports.show(host) }.text = ""
                 valueRow(R.drawable.ic_lock, "Licence", "Free software under the GNU GPL version 3") { showLicence() }.text = "GPL-3.0"
                 valueRow(R.drawable.ic_file, "Third-party notices", "SD Maid SE, SuperFreezZ, Exodus Privacy, the libraries, Poppins and Lucide icons") { showThirdParty() }.text = ""
             }, ui.lp(top = 20))
@@ -231,7 +243,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
         menu = ui.glassCard(6) {
             for (p in pages) valueRow(p.icon, p.title, p.sub) { showPage(p) }.text = ""
         }
-        menuSub = ui.subtitle("Look, the PC link, tools and the access this app has")
+        menuSub = ui.subtitle("Look, the PC link, tools, the access this app has and feedback")
         addView(menuSub, 1, ui.lp(top = 6))
         addView(menu, 2, ui.lp(top = 20))
         showPage(null)

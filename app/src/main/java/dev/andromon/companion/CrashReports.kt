@@ -79,7 +79,7 @@ internal object CrashReports {
             .show()
     }
 
-    /** The report in full, with Share and Delete (also opened from Settings › About). */
+    /** The report in full, with Share and Delete (also opened from Settings › Feedback). */
     fun show(host: Activity) {
         val report = last(host)
         if (report == null) {

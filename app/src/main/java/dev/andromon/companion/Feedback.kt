@@ -16,7 +16,7 @@ import android.widget.ScrollView
 import android.widget.Toast
 
 /**
- * Settings › About › Report a bug / Send feedback. Nothing is sent from the app: it opens a
+ * Settings › Feedback › Report a bug / Send feedback. Nothing is sent from the app: it opens a
  * github.com page in the browser with the person's text (and, if they leave the box ticked, the
  * app and phone versions) filled in, and they press Submit there with their own GitHub account.
  *   Bug      → an issue in Andromon_Releases through .github/ISSUE_TEMPLATE/bug_report.yml; each
