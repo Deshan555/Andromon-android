@@ -162,7 +162,7 @@ internal class SendPanel(private val host: MainActivity) {
     }
 
     private fun queueCard() = ui.glassCard(16) {
-        val (head, sub) = ui.cardHeader(R.drawable.ic_up, "To send") {
+        val (head, sub) = ui.cardHeader(R.drawable.ic_up, "What to send") {
             clearPill = ui.smallPill("Clear") { WifiSend.clearQueue() }
             addView(clearPill, ui.lp(w = WRAP_CONTENT, start = 8))
         }
@@ -185,7 +185,7 @@ internal class SendPanel(private val host: MainActivity) {
     }
 
     private fun deviceCard() = ui.glassCard(16) {
-        val (head, headSub) = ui.cardHeader(R.drawable.ic_desktop, "Send to") {
+        val (head, headSub) = ui.cardHeader(R.drawable.ic_desktop, "Where to send it") {
             refreshPill = ui.smallPill("Refresh", false, R.drawable.ic_refresh)
             addView(refreshPill, ui.lp(w = WRAP_CONTENT, start = 8))
         }
@@ -396,8 +396,8 @@ internal class SendPanel(private val host: MainActivity) {
         deviceEmpty.text = when {
             scanning -> "Looking for devices on this Wi‑Fi…"
             WifiServer.lanAddress() == null -> "Connect to the same Wi‑Fi as the other device."
-            else -> "No devices found. On your computer, open Andromon › Wi‑Fi transfer and turn it on (same Wi‑Fi as " +
-                "this phone), then tap Refresh. If it still doesn't show up, enter its address."
+            else -> "No devices found. On your computer, open Andromon › Wi‑Fi transfer and turn it on, then tap " +
+                "Refresh. Still missing? On the computer click “Phone can't find this computer?” and tap Scan code here."
         }
         if (WifiSend.probing) ui.setLabel(addressPill, "Checking…") else ui.setLabel(addressPill, "Enter address")
         val addressPills = addressPill.parent as View // "Enter address" and "Scan code", side by side

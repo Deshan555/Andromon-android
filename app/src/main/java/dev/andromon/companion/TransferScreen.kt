@@ -46,6 +46,9 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
     private lateinit var heroLabel: TextView
     private lateinit var heroTitle: TextView
     private lateinit var heroSub: TextView
+    private lateinit var heroSteps: TextView
+    private lateinit var details: LinearLayout
+    private lateinit var nameValue: TextView
     private lateinit var addressRow: View
     private lateinit var addressValue: TextView
     private lateinit var linkValue: TextView
@@ -103,6 +106,7 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
             addView(progressCard(), ui.lp(top = 12))
             addView(heroCard(), ui.lp(top = 12))
             addView(recentCard(), ui.lp(top = 12))
+            addView(directCard(), ui.lp(top = 12))
             val (row, label) = ui.insight(R.drawable.ic_lock, color(R.color.green_tile))
             label.text = "Nothing is saved until you tap Accept. Transfers are encrypted, and only " +
                 "devices on the same Wi‑Fi can see this phone while receiving is on."
@@ -173,46 +177,46 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
 
     // ---------- sections ----------
 
+    // The headline: is this phone ready to receive? The state is the title; how the computer
+    // sees the phone, and the steps on the computer, sit under it.
     private fun heroCard(): View {
         hero = ui.column { setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(18)) }
         hero.addView(ui.row {
             heroDot = View(context)
             addView(heroDot, ui.lp(w = ui.dp(8), h = ui.dp(8)))
-            heroLabel = ui.text(15f, color(R.color.ink), ui.medium)
+            heroLabel = ui.text(15f, color(R.color.ink), ui.medium) { text = "Receive from your computer" }
             addView(heroLabel, ui.lp(w = 0, weight = 1f, start = 10))
             addView(ui.chipIcon(R.drawable.ic_wifi, 40))
         })
         heroTitle = ui.text(34f, color(R.color.ink), ui.light) {
             letterSpacing = -0.02f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
         }
-        PrivacyBlur.always(heroTitle) // this phone's name
         hero.addView(heroTitle, ui.lp(top = 4))
         heroSub = ui.text(14f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        hero.addView(heroSub, ui.lp(top = 10))
+        hero.addView(heroSub, ui.lp(top = 8))
+        heroSteps = ui.text(14f, color(R.color.ink)) {
+            setLineSpacing(ui.dp(4).toFloat(), 1f)
+            background = ui.rounded(color(R.color.glass_strong), 18)
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        }
+        hero.addView(heroSteps, ui.lp(top = 14))
 
-        val details = ui.column { setPadding(0, ui.dp(6), ui.dp(6), 0) }
+        details = ui.column { setPadding(0, 0, ui.dp(6), 0) }
+        val (nRow, nValue) = ui.keyValue("Shown as")
+        nameValue = nValue
+        PrivacyBlur.always(nValue) // this phone's name
+        details.addView(nRow, ui.lp(top = 14))
         val (aRow, aValue) = ui.keyValue("Address")
         addressRow = aRow; addressValue = aValue
         PrivacyBlur.always(aValue)
-        details.addView(aRow, ui.lp(top = 12))
+        details.addView(aRow, ui.lp(top = 10))
+        val (lRow, lValue) = ui.keyValue("Wi‑Fi")
+        linkRow = lRow; linkValue = lValue
+        details.addView(lRow, ui.lp(top = 10))
         val (fRow, fValue) = ui.keyValue("Saved to")
         fValue.text = "Download/${WifiServer.FOLDER}"
         details.addView(fRow, ui.lp(top = 10))
-        val (lRow, lValue) = ui.keyValue("Wi‑Fi link")
-        linkRow = lRow; linkValue = lValue
-        details.addView(lRow, ui.lp(top = 10))
         hero.addView(details)
-
-        // Direct link setting
-        hero.addView(ui.row {
-            addView(ui.column {
-                addView(ui.text(16f, color(R.color.ink), ui.medium) { text = "Direct link" })
-                directNote = ui.text(13f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-                addView(directNote, ui.lp(top = 4))
-            }, ui.lp(w = 0, weight = 1f))
-            directPill = ui.pill("", 0, 0).apply { textSize = 14f; minHeight = ui.dp(36) }
-            addView(directPill, ui.lp(w = WRAP_CONTENT, start = 12))
-        }, ui.lp(top = 16))
 
         toggle = ui.action("", R.drawable.ic_power) { toggle() }
         hero.addView(toggle, ui.lp(top = 18))
@@ -220,6 +224,20 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
         PrivacyBlur.ifFound(messageText)
         hero.addView(messageText, ui.lp(top = 12))
         return hero
+    }
+
+    // Direct link: a setting for speed, kept out of the headline so it doesn't compete with
+    // Turn on receiving. The pill on the right turns it on or off, or asks for what it needs.
+    private fun directCard() = ui.glassCard(16) {
+        val (head, headSub) = ui.cardHeader(R.drawable.ic_speed, "Direct link") {
+            directPill = ui.smallPill("")
+            addView(directPill, ui.lp(w = WRAP_CONTENT, start = 8))
+        }
+        headSub.text = "Faster for big files from your computer"
+        headSub.maxLines = 2
+        addView(head)
+        directNote = ui.text(14f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
+        addView(directNote, ui.lp(top = 10))
     }
 
     private fun askCard() = ui.card(color(R.color.good_bg), 18) {
@@ -357,20 +375,24 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
 
         // The hero gradient while receiving; a plain card while off.
         hero.background = if (on) ui.hero() else ui.rounded(color(R.color.surface), 26)
-        heroDot.background = ui.circle(color(if (on) R.color.green_dot else R.color.peach_dot))
-        heroLabel.text = when {
-            on -> "Visible on Wi‑Fi as"
+        heroDot.background = ui.circle(color(when { on -> R.color.green_dot; !lan -> R.color.peach_dot; else -> R.color.ink_faint }))
+        heroTitle.text = when {
+            !lan -> "Not on Wi‑Fi"
+            on -> "Ready to receive"
             starting -> "Starting…"
             else -> "Receiving is off"
         }
-        heroTitle.text = if (on) WifiReceive.alias else WifiServer.deviceName(host)
         heroSub.text = when {
-            !lan -> "Connect to the same Wi‑Fi as your computer. You can also turn on this phone's hotspot and connect the computer to it."
-            on -> "On your computer, open Andromon › Wi‑Fi transfer and send files to this phone."
-            else -> "Turn on to receive files from computers on the same Wi‑Fi."
+            !lan -> "Connect this phone to the same Wi‑Fi as your computer. Or turn on this phone's hotspot and connect the computer to it."
+            on -> "Your computer can now find this phone on the Wi‑Fi."
+            else -> "Turn on so your computer can find this phone and send it files."
         }
+        heroSteps.visibility = if (on) View.VISIBLE else View.GONE
+        heroSteps.text = "On your computer:\n1  Open Andromon › Wi‑Fi transfer\n2  Click Send files… next to this phone"
+        details.visibility = if (on) View.VISIBLE else View.GONE
+        nameValue.text = WifiReceive.alias
         val addr = WifiServer.lanAddress()
-        addressRow.visibility = if (on && addr != null) View.VISIBLE else View.GONE
+        addressRow.visibility = if (addr != null) View.VISIBLE else View.GONE
         addressValue.text = if (WifiReceive.port == WifiServer.PORT) "$addr" else "$addr:${WifiReceive.port}"
         ui.setLabel(toggle, if (on || starting) "Turn off receiving" else "Turn on receiving")
         val link = WifiServer.wifiLink(host)
@@ -473,17 +495,17 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
     }
 
     private fun refreshDirect() {
-        val bg = color(R.color.surface)
+        val glass = color(R.color.glass_strong)
         when (DirectLink.state(host)) {
             DirectLink.State.READY -> {
-                directNote.text = "Your computer can join a private Wi‑Fi from this phone for big transfers. Faster than going through the router."
+                directNote.text = "On: for big files, your computer joins a private Wi‑Fi from this phone instead of going through the router."
                 ui.stylePill(directPill, "On", color(R.color.good_bg), color(R.color.good), R.drawable.ic_check) {
                     DirectLink.setEnabled(host, false); refresh()
                 }
             }
             DirectLink.State.OFF -> {
-                directNote.text = "Off: transfers always go through your Wi‑Fi router."
-                ui.stylePill(directPill, "Off", bg, color(R.color.ink)) { DirectLink.setEnabled(host, true); refresh() }
+                directNote.text = "Off: files always go through your Wi‑Fi router."
+                ui.stylePill(directPill, "Turn on", glass, color(R.color.ink)) { DirectLink.setEnabled(host, true); refresh() }
             }
             DirectLink.State.NEEDS_PERMISSION -> {
                 directNote.text = if (Build.VERSION.SDK_INT >= 33) "Needs the Nearby devices permission to start a private Wi‑Fi."
@@ -500,7 +522,7 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
             }
             DirectLink.State.UNSUPPORTED -> {
                 directNote.text = "This phone can't host a private Wi‑Fi while it's connected to Wi‑Fi."
-                ui.stylePill(directPill, "Not available", bg, color(R.color.ink_soft))
+                ui.stylePill(directPill, "Not available", glass, color(R.color.ink_soft))
             }
         }
     }
