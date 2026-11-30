@@ -12,11 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.BaseColumns
-import android.provider.CallLog
-import android.provider.ContactsContract
 import android.provider.Settings
-import android.provider.Telephony
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -27,10 +23,13 @@ import org.json.JSONObject
 import java.text.NumberFormat
 
 /**
- * Where the app opens: the link to Andromon on the computer. Whether a computer is linked (over
- * USB or Wi‑Fi, which one, for how long) with one Start/Stop button; quick actions (send files or
- * the clipboard, receive files, scan the computer's code, connect over Wi‑Fi); what the computer
- * may read; recent activity and today's figures; and how to connect.
+ * Where the app opens: the link to Andromon on the computer. The page follows the link's state:
+ * - the status card says it once (linked to which computer, how and for how long; waiting; locked;
+ *   off). Its big button only starts or unlocks the link; Stop is a small one;
+ * - while no computer is linked, How to connect (USB, Wi‑Fi) comes right under it; once one is,
+ *   it moves to the end as Other ways to connect;
+ * - then quick actions (send files or the clipboard, receive files, scan the computer's code),
+ *   Activity (today's figures, the latest events, PC link stats) and what the computer can read.
  */
 internal class PcLinkScreen(host: MainActivity) : Screen(host) {
 
@@ -61,17 +60,15 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         "android.permission.POST_NOTIFICATIONS" to "Show the connection notification",
     )
 
-    /** One data-count figure in the data access card. */
-    private class Count(val value: TextView, val uri: Uri, val permission: String)
-
     private lateinit var statusDot: View
     private lateinit var statusText: TextView
     private lateinit var heroTitle: TextView
     private lateinit var heroSub: TextView
     private lateinit var heroDetail: TextView
+    /** The big button: Start while the link is off, Unlock while it is locked. */
     private lateinit var startStop: TextView
-    /** Stop, under Unlock while the link is locked. */
-    private lateinit var lockedStop: TextView
+    /** The small button while the link runs: Stop the link. */
+    private lateinit var stopPill: TextView
     private lateinit var actionNote: TextView
     private lateinit var permSub: TextView
     private lateinit var permPill: TextView
@@ -80,10 +77,14 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     private lateinit var allActivity: TextView
     private lateinit var todayValues: List<TextView>
     private lateinit var wifiCard: View
+    /** How to connect (USB and Wi‑Fi cards), moved between [connectTop] and [connectBottom]. */
+    private lateinit var connectGroup: LinearLayout
+    private lateinit var connectTitle: TextView
+    private lateinit var connectTop: LinearLayout
+    private lateinit var connectBottom: LinearLayout
     private lateinit var wifiSub: TextView
     private lateinit var wifiSteps: LinearLayout
     private lateinit var wifiPill: TextView
-    private val counts = mutableListOf<Count>()
     private val numbers = NumberFormat.getIntegerInstance()
 
     private val handler = Handler(Looper.getMainLooper())
@@ -96,20 +97,27 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         addView(ui.topBar("PC link", host::goHome).first)
         addView(ui.subtitle("How Andromon on your computer reaches this phone"), ui.lp(top = 6))
         addView(heroCard(), ui.lp(top = 20))
+        connectGroup = ui.column {
+            val head = ui.section("How to connect")
+            connectTitle = head.getChildAt(0) as TextView
+            addView(head)
+            addView(usbCard(), ui.lp(top = 12))
+            wifiCard = wirelessCard()
+            addView(wifiCard, ui.lp(top = 12))
+        }
+        connectTop = ui.column()
+        addView(connectTop)
+        addView(ui.section("Quick actions"), ui.lp(top = 26))
         addView(actionsCard(), ui.lp(top = 12))
-        addView(ui.section("Today"), ui.lp(top = 26))
-        addView(todayCard(), ui.lp(top = 12))
-        addView(ui.section("Recent activity") {
+        addView(ui.section("Activity") {
             allActivity = ui.smallPill("See all") { showAllActivity() }
             addView(allActivity, ui.lp(w = WRAP_CONTENT))
         }, ui.lp(top = 26))
         addView(activityCard(), ui.lp(top = 12))
         addView(ui.section("What the computer can read"), ui.lp(top = 26))
         addView(permissionsCard(), ui.lp(top = 12))
-        addView(ui.section("Connect"), ui.lp(top = 26))
-        addView(usbCard(), ui.lp(top = 12))
-        wifiCard = wirelessCard()
-        addView(wifiCard, ui.lp(top = 12))
+        connectBottom = ui.column()
+        addView(connectBottom)
         addView(ui.text(12f, color(R.color.ink_soft)) {
             text = "Your messages, contacts and call log only go to Andromon, on computers you connect or pair."
             gravity = Gravity.CENTER
@@ -135,7 +143,7 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
 
     // ---------- sections ----------
 
-    /** The hero: linked or not, how and for how long, the computer's name, and Start/Stop. */
+    /** The status card: linked or not, how and for how long, the computer's name; Start or Unlock, and Stop. */
     private fun heroCard() = ui.heroCard(18) {
         addView(ui.row {
             addView(ui.chipIcon(R.drawable.ic_desktop))
@@ -159,27 +167,23 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         addView(heroDetail, ui.lp(top = 4))
         startStop = ui.action("Start", R.drawable.ic_power) { togglePcLink() }
         addView(startStop, ui.lp(top = 18))
-        lockedStop = ui.pill("Stop the link", color(R.color.glass), color(R.color.ink)) { CompanionService.stopByUser(host) }
-        lockedStop.visibility = View.GONE
-        addView(lockedStop, ui.lp(top = 10))
+        stopPill = ui.pill("Stop the link", color(R.color.glass), color(R.color.ink), R.drawable.ic_power) { CompanionService.stopByUser(host) }
+        stopPill.visibility = View.GONE
+        addView(stopPill, ui.lp(w = WRAP_CONTENT, top = 16))
     }
 
-    /** Five things people come here to do, as a grid of labelled icons. */
-    private fun actionsCard() = ui.glassCard(10) {
+    /** Four things people come here to do, in one row of labelled icons. */
+    private fun actionsCard() = ui.glassCard(8) {
         val actions = listOf(
             Triple(R.drawable.ic_up, "Send files") { sendFiles() },
             Triple(R.drawable.ic_clipboard, "Send clipboard") { sendClipboard() },
             Triple(R.drawable.ic_down, "Receive files") { TransferScreen.requestMode(send = false); host.show("Transfer"); Unit },
             Triple(R.drawable.ic_qr, "Scan code") { scanCode() },
-            Triple(R.drawable.ic_wifi, "Connect over Wi‑Fi") { host.scrollTo(wifiCard) },
         )
-        actions.chunked(3).forEachIndexed { r, chunk ->
-            addView(ui.row {
-                gravity = Gravity.TOP
-                chunk.forEach { (icon, label, go) -> addView(actionCell(icon, label, go), ui.lp(w = 0, weight = 1f)) }
-                repeat(3 - chunk.size) { addView(ui.spacer(), ui.lp(w = 0, h = 1, weight = 1f)) }
-            }, ui.lp(top = if (r == 0) 0 else 4))
-        }
+        addView(ui.row {
+            gravity = Gravity.TOP
+            actions.forEach { (icon, label, go) -> addView(actionCell(icon, label, go), ui.lp(w = 0, weight = 1f)) }
+        })
         actionNote = ui.text(13f, color(R.color.ink_soft)) {
             visibility = View.GONE; setLineSpacing(ui.dp(2).toFloat(), 1f)
             setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6))
@@ -198,16 +202,16 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         setOnClickListener { go() }
     }
 
-    private fun todayCard() = ui.glassCard(16) {
+    /** Today's figures, the latest events and the way to PC link stats, in one card. */
+    private fun activityCard() = ui.glassCard(16) {
+        addView(ui.text(13f, color(R.color.ink_soft), ui.medium) { text = "Today" })
         val (nums, values) = ui.numbers(listOf("Linked", "Requests", "Files"))
         todayValues = values
-        addView(nums)
+        addView(nums, ui.lp(top = 6))
+        activityList = ui.column()
+        addView(activityList, ui.lp(top = 14))
         val (row, _) = ui.listPill(R.drawable.ic_chart, "PC link stats") { StatsScreen.pending = "PC link"; host.show("Stats") }
-        addView(row, ui.lp(top = 18))
-    }
-
-    private fun activityCard() = ui.glassCard(6) {
-        activityList = this
+        addView(row, ui.lp(top = 10))
     }
 
     private fun permissionsCard() = ui.glassCard(16) {
@@ -217,13 +221,6 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         }
         permSub = sub
         addView(head)
-        val (nums, values) = ui.numbers(listOf("Messages", "Contacts", "Calls"))
-        listOf(
-            Telephony.Sms.CONTENT_URI to Manifest.permission.READ_SMS,
-            ContactsContract.Contacts.CONTENT_URI to Manifest.permission.READ_CONTACTS,
-            CallLog.Calls.CONTENT_URI to Manifest.permission.READ_CALL_LOG,
-        ).forEachIndexed { i, source -> counts += Count(values[i], source.first, source.second) }
-        addView(nums, ui.lp(top = 18))
         permList = ui.column()
         addView(permList, ui.lp(top = 8))
     }
@@ -246,7 +243,7 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
             steps.visibility = if (open) View.VISIBLE else View.GONE
             ui.stylePill(how, if (open) "Hide" else "How", color(R.color.glass_strong), color(R.color.ink)) { show(!open) }
         }
-        show(false)
+        show(LinkStats.hello(host) == null) // open until this phone has been linked once
     }
 
     private fun stepList(into: LinearLayout, steps: List<String>) {
@@ -354,7 +351,6 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         refreshActivity()
         refreshWireless()
         refreshPermissions()
-        loadCounts()
     }
 
     private fun refreshLink() {
@@ -386,10 +382,9 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
                 heroDetail.text = hello?.let { listOf(it.app, it.os).filter { s -> s.isNotBlank() }.joinToString(" on ") }.orEmpty()
             }
             on -> {
-                heroTitle.text = "Ready"
-                heroSub.text = "Waiting for ${if (name == "Your computer") "your computer" else name}"
-                heroDetail.text = "Connect with the USB cable or over Wi‑Fi, then open Andromon on the computer." +
-                    (hello?.let { "\nLast linked ${ago(LinkStats.lastTouch.takeIf { t -> t > 0 } ?: it.time)}." } ?: "")
+                heroTitle.text = "Waiting for ${if (name == "Your computer") "your computer" else name}"
+                heroSub.text = "Connect with the USB cable or over Wi‑Fi, then open Andromon on the computer."
+                heroDetail.text = hello?.let { "Last linked ${ago(LinkStats.lastTouch.takeIf { t -> t > 0 } ?: it.time)}." }.orEmpty()
             }
             else -> {
                 heroTitle.text = "Link is off"
@@ -399,10 +394,21 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
             }
         }
         heroDetail.visibility = if (heroDetail.text.isNullOrEmpty()) View.GONE else View.VISIBLE
-        ui.stylePill(startStop, when { locked -> "Unlock"; on -> "Stop"; else -> "Start" }, color(R.color.fab), color(R.color.on_fab),
+        // The big button only starts or unlocks; while the link runs, Stop is the small button.
+        ui.stylePill(startStop, if (locked) "Unlock" else "Start", color(R.color.fab), color(R.color.on_fab),
             if (locked) R.drawable.ic_lock else R.drawable.ic_power) { togglePcLink() }
-        startStop.contentDescription = when { locked -> "Unlock the PC link"; on -> "Stop the PC link"; else -> "Start the PC link" }
-        lockedStop.visibility = if (locked) View.VISIBLE else View.GONE
+        startStop.contentDescription = if (locked) "Unlock the PC link" else "Start the PC link"
+        startStop.visibility = if (!on || locked) View.VISIBLE else View.GONE
+        stopPill.visibility = if (on) View.VISIBLE else View.GONE
+        (stopPill.layoutParams as LinearLayout.LayoutParams).topMargin = ui.dp(if (locked) 10 else 18)
+
+        // How to connect: right under the status card until a computer is linked, then at the end.
+        val target = if (linked) connectBottom else connectTop
+        if (connectGroup.parent !== target) {
+            (connectGroup.parent as? android.view.ViewGroup)?.removeView(connectGroup)
+            target.addView(connectGroup, ui.lp(top = 26))
+        }
+        connectTitle.text = if (linked) "Other ways to connect" else "How to connect"
 
         val today = LinkStats.days(host, 1).last()
         todayValues[0].text = if (today.linkedMs > 0) duration(today.linkedMs) else "–"
@@ -412,10 +418,10 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     }
 
     private fun refreshActivity() {
-        val items = LinkStats.recent(host, 5)
+        val items = LinkStats.recent(host, 3)
         Pii.addKnown(*LinkStats.computers(host).map { it.optString("name") }.toTypedArray()) // "<computer> connected"
         activityList.removeAllViews()
-        allActivity.visibility = if (items.size >= 5) View.VISIBLE else View.GONE
+        allActivity.visibility = if (items.size >= 3) View.VISIBLE else View.GONE
         if (items.isEmpty()) {
             UiRows(host, ui).note(activityList, "Nothing yet. What Andromon on your computer reads or sends shows up here.")
             return
@@ -424,7 +430,7 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     }
 
     private fun activityRow(a: LinkStats.Activity) = ui.row {
-        setPadding(ui.dp(10), ui.dp(10), ui.dp(12), ui.dp(10))
+        setPadding(0, ui.dp(8), ui.dp(2), ui.dp(8))
         addView(ui.roundIcon(36, color(R.color.glass_strong), kindIcon(a.kind), color(R.color.ink), 17), ui.lp(w = ui.dp(36), h = ui.dp(36)))
         addView(ui.text(14f, color(R.color.ink)) {
             text = a.text + if (a.count > 1) " (${a.count}×)" else ""
@@ -605,23 +611,5 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
             text = notes.joinToString("\n\n")
             setLineSpacing(ui.dp(2).toFloat(), 1f)
         }, ui.lp(top = 10))
-    }
-
-    /** Counts are read off the main thread; "–" when a permission is missing. */
-    private fun loadCounts() {
-        val snapshot = counts.toList()
-        background({ snapshot.map { count(it.uri, it.permission) } }) { r ->
-            val counts = r.getOrNull() ?: return@background
-            snapshot.zip(counts).forEach { (row, n) -> row.value.text = n?.let(numbers::format) ?: "–" }
-        }
-    }
-
-    private fun count(uri: Uri, permission: String): Int? {
-        if (host.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return null
-        return try {
-            host.contentResolver.query(uri, arrayOf(BaseColumns._ID), null, null, null)?.use { it.count }
-        } catch (_: Exception) {
-            null
-        }
     }
 }
