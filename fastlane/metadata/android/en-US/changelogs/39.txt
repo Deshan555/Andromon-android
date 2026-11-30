@@ -1,0 +1,1 @@
+Version 2.0.1 (build 13). Report a bug and Send feedback no longer close the app on Android 8.
