@@ -81,7 +81,7 @@ taken from the code. When the code and this guide disagree, the code wins; fix t
    ```
 
 2. **Register it** in the `screens` list in `MainActivity`. The bottom bar shows only the screens named in
-   `navOrder` (PC link, Transfer, Tools, Stats, Settings); other screens are opened with
+   `navOrder` (PC link, Transfer, Tools, Settings; four at most, so each keeps a wide touch target); other screens are opened with
    `host.show("Example")`.
 3. **Link to it**, usually with a tile in `ToolsScreen`:
    `ui.tile(color(R.color.surface), "Example", R.drawable.ic_info) { host.show("Example") }`.

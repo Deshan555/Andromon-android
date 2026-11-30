@@ -225,8 +225,10 @@ internal class ToolsScreen(host: MainActivity) : Screen(host) {
         recover.sub.text = "Deleted photos and files still on the phone"
         val fdroid = ui.tile(color(R.color.surface), "F-Droid", R.drawable.ic_bag) { host.show("F-Droid") }
         fdroid.sub.text = "Free and open-source apps"
+        val stats = ui.tile(color(R.color.surface), "Stats", R.drawable.ic_chart) { host.show("Stats") }
+        stats.sub.text = "Screen time, data and battery per app"
         return ui.column {
-            listOf(memTile, junk, batteryTile, saver, freezer, netTile, apps, storage, fdroid, recover, perms, hardware).chunked(2).forEachIndexed { r, pair ->
+            listOf(memTile, junk, batteryTile, saver, freezer, netTile, apps, stats, storage, fdroid, recover, perms, hardware).chunked(2).forEachIndexed { r, pair ->
                 addView(ui.row {
                     pair.forEachIndexed { i, t -> addView(t.box, ui.lp(w = 0, h = ui.dp(148), weight = 1f, start = if (i == 0) 0 else 12)) }
                     if (pair.size == 1) addView(ui.spacer(), ui.lp(w = 0, h = 1, weight = 1f, start = 12)) // odd count: keep the last tile half width

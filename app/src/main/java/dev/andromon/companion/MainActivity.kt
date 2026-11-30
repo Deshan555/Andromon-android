@@ -63,8 +63,10 @@ class MainActivity : Activity() {
             FreezerScreen(this), SaverScreen(this), RecoverScreen(this), FdroidScreen(this))
     }
     /** Screens in the bottom bar, left to right. The first is where the app opens and where Back ends. */
-    private val navOrder = listOf("PC link", "Transfer", "Tools", "Stats", "Settings")
-    private val navLabels = mapOf("PC link" to "PC link", "Transfer" to "Transfer", "Tools" to "Tools", "Stats" to "Stats", "Settings" to "Settings")
+    /** The bottom bar: four main screens. Stats opens from Tools (its tile and the screen-time card)
+     *  and from PC link, like the tools, so Back returns from it. */
+    private val navOrder = listOf("PC link", "Transfer", "Tools", "Settings")
+    private val navLabels = mapOf("PC link" to "PC link", "Transfer" to "Transfer", "Tools" to "Tools", "Settings" to "Settings")
     /** Where Back goes: the screens opened on the way here (only tool screens are remembered). */
     private val history = ArrayDeque<Int>()
     private lateinit var dock: FrameLayout

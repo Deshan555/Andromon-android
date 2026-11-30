@@ -61,10 +61,10 @@ You don't install it yourself. Connect the phone to Andromon with the USB cable 
 - When you open the app, the **Andromon logo** shows for five seconds with a bar that fills while it starts. It isn't shown when a notification, a quick-settings tile or Share opens the app, or when Andromon starts it from the computer. With **Settings › Accessibility › Reduce motion** on, the logo and the bar still show, without the fades.
 - The first time you open the app, a short **welcome tour** explains what it does. Its sixth page, **Allow what you'll use**, lists the accesses the app uses (notifications; messages, contacts, calls and calendar for the computer; photos, videos and music; all files; usage access; phone notifications on your computer; display over other apps), each with what it is for, whether it is allowed, and **Allow**. Nothing there is required: each feature also asks when you first use it, with a short note on why. The seventh page, **Protect the PC link**, offers **Set up PIN**: choose a 4-digit PIN (and, on phones with a fingerprint or face set up, whether to unlock with it too), and from then on a computer can read nothing until you unlock the link on the phone (see [PC link](#4-pc-link)). It then says **PIN set**; this page is optional too, and **Settings › PC link** has the same setting. **Skip** ends the tour; **Settings › About › Welcome tour** shows it again. The phone gives a light tap when the page changes and a firmer one on the **✓** button, if touch vibration is on in Android's sound and vibration settings.
 
-- The **dark bar at the bottom** has five buttons, each with its name: **PC link, Transfer, Tools, Stats, Settings**. The open one's icon sits on a white pill. The app opens on **PC link**.
+- The **dark bar at the bottom** has four buttons, each with its name: **PC link, Transfer, Tools, Settings**. The open one's icon sits on a white pill. The app opens on **PC link**.
 - Tapping the button of the screen you are on scrolls it back to the top (in Settings, it also goes back to the list of pages).
 - Every tool (**Memory, Cleaner, Network, Battery, Battery saver, Freezer, Apps, Storage, F-Droid, Recover, Permissions, Hardware**) opens from a tile on **Tools**. While one is open, **Tools** is highlighted in the bar.
-- Android's **Back** gesture returns to where you came from: from a tool to Tools (or to Stats, when you opened an app from Stats), and from the other bar screens to PC link. From PC link, Back leaves the app.
+- Android's **Back** gesture returns to where you came from: from a tool or Stats to where you opened it (Tools or PC link; to Stats, when you opened an app from Stats), and from the other bar screens to PC link. From PC link, Back leaves the app.
 - Each screen has one green card at the top with the most important figure, and lighter cards below with details and options.
 - The round button at the top right of a screen refreshes it or opens its main action.
 
@@ -336,7 +336,7 @@ Whichever way is used, the app can only run a fixed list of commands (list proce
 
 ![Stats](screenshots/stats.png)
 
-How apps use the phone, from Android's own records. The chips at the top choose the kind; **Today / 7 days** chooses the time where it applies. Each kind has a green card with the total, a bar chart and a list of apps with their share; tap an app for its details (the same as in Apps).
+How apps use the phone, from Android's own records. Open it from **Tools** (the **Stats** tile in All tools, or the arrow on the screen-time card) or from **PC link › PC link stats**; Back returns there. The chips at the top choose the kind; **Today / 7 days** chooses the time where it applies. Each kind has a green card with the total, a bar chart and a list of apps with their share; tap an app for its details (the same as in Apps).
 
 | Kind | What it shows | Good to know |
 |---|---|---|
