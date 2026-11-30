@@ -149,6 +149,10 @@
         android:label="Andromon Companion"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <!-- Lets `simpleperf` and Android Studio's profiler measure release builds over adb (shell only;
+             no effect on what other apps or the person can do). -->
+        <profileable android:shell="true" />
+
 
         <activity
             android:name=".MainActivity"

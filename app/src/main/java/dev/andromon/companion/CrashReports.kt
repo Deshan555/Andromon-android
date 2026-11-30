@@ -23,6 +23,23 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReports.install(this)
+        // Debug builds only: log disk and network use on the main thread (it makes the app stutter)
+        // and leaked resources, as "StrictMode policy violation" in logcat. Release builds skip it.
+        if (BuildConfig.DEBUG) {
+            android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
+            android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder()
+                .detectLeakedClosableObjects().detectLeakedRegistrationObjects().detectActivityLeaks().penaltyLog().build())
+            // Main-thread messages that take longer than three frames, with what ran: "SlowMain 120 ms …".
+            var started = 0L
+            android.os.Looper.getMainLooper().setMessageLogging { line ->
+                if (line.startsWith(">>>>>")) started = android.os.SystemClock.uptimeMillis()
+                else if (started != 0L) {
+                    val took = android.os.SystemClock.uptimeMillis() - started
+                    if (took > 48) android.util.Log.w("SlowMain", "$took ms ${line.substringAfter("Finished to ").take(200)}")
+                    started = 0L
+                }
+            }
+        }
     }
 }
 
