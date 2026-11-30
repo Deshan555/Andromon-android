@@ -3,6 +3,7 @@
 
 package dev.andromon.companion
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -379,6 +380,7 @@ class OnboardingActivity : Activity() {
         }
     }
 
+    @SuppressLint("GestureBackNavigation") // Android 13 and newer use the OnBackInvokedCallback above
     @Deprecated("Android 12 and older; newer ones use the OnBackInvokedCallback above")
     override fun onBackPressed() = back()
 

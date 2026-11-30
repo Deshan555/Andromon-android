@@ -3,6 +3,7 @@
 
 package dev.andromon.companion
 
+import android.annotation.TargetApi
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
@@ -129,6 +130,7 @@ internal object LinkLock {
         else -> false
     }
 
+    @TargetApi(29) // only called on Android 10 and newer
     @Suppress("DEPRECATION")
     private fun biometricStatus(ctx: Context): Int {
         val bm = ctx.getSystemService(BiometricManager::class.java) ?: return BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE

@@ -3,6 +3,7 @@
 
 package dev.andromon.companion
 
+import android.annotation.TargetApi
 import android.animation.ObjectAnimator
 import android.app.Activity
 import android.content.Context
@@ -498,6 +499,7 @@ class UnlockActivity : Activity() {
 
     private var promptSuccess: (() -> Unit)? = null
 
+    @TargetApi(28) // BiometricPrompt: only made on Android 9 and newer
     private class PromptCallback(private val screen: WeakReference<UnlockActivity>) : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
             val a = screen.get()?.takeIf { !it.isDestroyed } ?: return

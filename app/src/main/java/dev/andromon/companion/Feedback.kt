@@ -32,7 +32,8 @@ internal object Feedback {
     /** App and phone versions; nothing personal (no names, serials or accounts). */
     private fun details(host: MainActivity): String {
         val version = runCatching { host.packageManager.getPackageInfo(host.packageName, 0) }.getOrNull()
-        val code = version?.longVersionCode ?: 0
+        // longVersionCode is Android 9 and newer; versionCode is the same number for this app (under 2^31).
+        val code = version?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong() } ?: 0
         return "Companion: ${version?.versionName ?: "?"} (build ${BuildConfig.BUILD_NUMBER}, $code)\n" +
             "Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
     }
