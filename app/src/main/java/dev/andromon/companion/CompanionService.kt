@@ -66,6 +66,7 @@ class CompanionService : Service() {
         private const val SHELL_UID = 2000
         private const val ROOT_UID = 0
         private const val IDLE_TIMEOUT_MS = 15 * 60 * 1000L
+        private const val REQUEST_READ_TIMEOUT_MS = 5_000
         private const val TAG = "AndromonCompanion"
         private const val UNLOCK_CHANNEL_ID = "pc_link_unlock"
         private const val UNLOCK_NOTIFICATION_ID = 7
@@ -372,7 +373,12 @@ class CompanionService : Service() {
         }
         lastActivity = System.currentTimeMillis()
 
-        val line = readLine(sock) ?: return
+        // The request line must arrive in time: a connection that never sends one (lost when a Wi‑Fi
+        // link to the computer dropped) held a worker for good, and six of them stopped every request.
+        // The limit is per read, so a big request on a slow link is fine. Streams read without one.
+        sock.soTimeout = REQUEST_READ_TIMEOUT_MS
+        val line = try { readLine(sock) } catch (_: java.net.SocketTimeoutException) { null } ?: return
+        sock.soTimeout = 0
         val response = JSONObject()
         var stopAfter = false
         try {
