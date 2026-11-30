@@ -26,8 +26,8 @@ taken from the code. When the code and this guide disagree, the code wins; fix t
 - **Colours come from resources**, always through `ui.color(R.color.…)`. That way light and dark mode, and
   high contrast, work without any code in the screen.
 - **The look:** a soft grey page, off-white rounded cards, one lime-to-green **hero card** per screen for
-  its headline figure, big light headings, dark pill buttons, and a dark bottom bar. No shadows, no
-  italics.
+  its headline figure, big light headings, dark pill buttons, and a dark floating bottom bar. No shadows,
+  no italics.
 
 | File | What it holds |
 |---|---|
@@ -98,8 +98,11 @@ Everything is measured in dp through `ui.dp()` and `ui.lp(...)`. `ui.lp(top = 12
   their size as padding, so screens never handle insets themselves.
 - Page padding: **20 dp** left and right, **16 dp** at the top, plus the system bars. The bottom leaves room
   for the bar.
-- The bottom bar is **68 dp**, docked to the bottom edge with 24 dp rounded top corners. It hides while the
-  keyboard is up.
+- The bottom bar is a **68 dp** dark pill (fully rounded ends) that **floats** 16 dp from the sides and 12 dp
+  above the system navigation bar, at most 480 dp wide (centred on tablets and in landscape). The page
+  scrolls on underneath it; strips in the page colour sit behind the status bar and the system navigation
+  bar, so the page never runs into the clock or the navigation buttons. A screen's dock (its sticky main
+  button, such as Send) sits right above the bar. The bar hides while the keyboard is up.
 
 **Spacing**
 
@@ -240,7 +243,7 @@ charts.
   `MainActivity.attachBaseContext()`: it overrides the night bit before any resource is read, and changing
   it calls `recreate()`. `OnboardingActivity` and `UnlockActivity` do the same. A new activity must too.
 - The window draws edge to edge with transparent system bars. Status-bar icons are dark in light mode and
-  light in dark mode. Navigation-bar icons always stay light, because they sit on the dark bottom bar.
+  light in dark mode, and so are navigation-bar icons: they sit on the page, below the floating bar.
 - **Start-up:** `LaunchTheme` shows `splash_bg` (the logo's dark backdrop, the same in both modes). Android
   12 and newer use their own splash with an empty icon (`values-v31`, and `values-night-v31` because night
   outranks v31). Then `Splash.kt` draws the logo and progress bar, and `onCreate` switches to `AppTheme`.
