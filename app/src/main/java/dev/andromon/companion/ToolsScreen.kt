@@ -117,9 +117,7 @@ internal class ToolsScreen(host: MainActivity) : Screen(host) {
         healthGauge = gauge("Health", "Cleaner")
         memGauge = gauge("Memory", "Memory")
         batteryGauge = gauge("Battery", "Battery")
-        // The health ring is the one figure on lime: the screen's single hero colour.
-        healthGauge.box.background = ui.pressable(ui.hero(22))
-        healthGauge.ring.colors(color(R.color.glass_strong), color(R.color.ink), color(R.color.ink))
+        // All three look alike: a coloured Health tile read as if it were selected.
         return ui.row {
             listOf(healthGauge, memGauge, batteryGauge).forEachIndexed { i, g -> addView(g.box, ui.lp(w = 0, weight = 1f, start = if (i == 0) 0 else 10)) }
         }
