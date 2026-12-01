@@ -65,6 +65,8 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     private lateinit var heroTitle: TextView
     private lateinit var heroSub: TextView
     private lateinit var heroDetail: TextView
+    /** Phone ⇄ computer animation in the card while a computer is linked. */
+    private lateinit var flow: LinkFlow
     /** The big button: Start while the link is off, Unlock while it is locked. */
     private lateinit var startStop: TextView
     /** The small button while the link runs: Stop the link. */
@@ -134,6 +136,7 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     }
 
     override fun onHide() {
+        flow.stop()
         CompanionService.stateListener = null
         LinkStats.unlisten(onStats)
         handler.removeCallbacks(tick)
@@ -165,6 +168,8 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         PrivacyBlur.ifFound(heroSub)
         heroDetail = ui.text(13f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
         addView(heroDetail, ui.lp(top = 4))
+        flow = LinkFlow(host, ui).apply { visibility = View.GONE }
+        addView(flow, ui.lp(top = 14))
         startStop = ui.action("Start", R.drawable.ic_power) { togglePcLink() }
         addView(startStop, ui.lp(top = 18))
         stopPill = ui.pill("Stop the link", color(R.color.glass), color(R.color.ink), R.drawable.ic_power) { CompanionService.stopByUser(host) }
@@ -394,6 +399,10 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
             }
         }
         heroDetail.visibility = if (heroDetail.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        // Linked (and not locked): data moves between the phone and the computer until the link ends.
+        val moving = linked && !locked
+        flow.visibility = if (moving) View.VISIBLE else View.GONE
+        if (moving) flow.start() else flow.stop()
         // The big button only starts or unlocks; while the link runs, Stop is the small button.
         ui.stylePill(startStop, if (locked) "Unlock" else "Start", color(R.color.fab), color(R.color.on_fab),
             if (locked) R.drawable.ic_lock else R.drawable.ic_power) { togglePcLink() }
