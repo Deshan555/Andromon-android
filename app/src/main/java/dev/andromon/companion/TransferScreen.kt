@@ -54,6 +54,7 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
     private lateinit var linkValue: TextView
     private lateinit var linkRow: View
     private lateinit var directPill: TextView
+    private lateinit var directSwitch: android.widget.Switch
     private lateinit var directNote: TextView
     private lateinit var askDirect: TextView
     private lateinit var progVia: TextView
@@ -223,15 +224,21 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
     // Turn on receiving. The pill on the right turns it on or off, or asks for what it needs.
     private fun directCard() = ui.glassCard(16) {
         val (head, headSub) = ui.cardHeader(R.drawable.ic_speed, "Direct link") {
-            directPill = ui.smallPill("")
-            addView(directPill, ui.lp(w = WRAP_CONTENT, start = 8))
+            directSwitch = ui.toggle { on -> DirectLink.setEnabled(host, on); refresh() }
+            directSwitch.contentDescription = "Direct link"
+            addView(directSwitch, ui.lp(w = WRAP_CONTENT, start = 8))
         }
         headSub.text = "Faster for big files · what is it?"
         headSub.setOnClickListener { Guide.open(host, "direct") }
         headSub.maxLines = 2
         addView(head)
-        directNote = ui.text(14f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(directNote, ui.lp(top = 10))
+        // Only when Android needs something first: what, and the button that does it.
+        directNote = ui.text(13f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
+        directPill = ui.smallPill("")
+        addView(ui.row {
+            addView(directNote, ui.lp(w = 0, weight = 1f))
+            addView(directPill, ui.lp(w = WRAP_CONTENT, start = 8))
+        }, ui.lp(top = 8))
     }
 
     private fun askCard() = ui.card(color(R.color.good_bg), 18) {
@@ -488,36 +495,35 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
     }
 
     private fun refreshDirect() {
-        val glass = color(R.color.glass_strong)
-        when (DirectLink.state(host)) {
-            DirectLink.State.READY -> {
-                directNote.text = "On: for big files, your computer joins a private Wi‑Fi from this phone instead of going through the router."
-                ui.stylePill(directPill, "On", color(R.color.good_bg), color(R.color.good), R.drawable.ic_check) {
-                    DirectLink.setEnabled(host, false); refresh()
-                }
-            }
-            DirectLink.State.OFF -> {
-                directNote.text = "Off: files always go through your Wi‑Fi router."
-                ui.stylePill(directPill, "Turn on", glass, color(R.color.ink)) { DirectLink.setEnabled(host, true); refresh() }
+        val state = DirectLink.state(host)
+        // The switch is the setting; it can't be used where the phone can't host a private Wi‑Fi.
+        directSwitch.isChecked = DirectLink.enabled(host) && state != DirectLink.State.UNSUPPORTED
+        ui.setEnabled(directSwitch, state != DirectLink.State.UNSUPPORTED)
+        directPill.visibility = View.VISIBLE
+        when (state) {
+            DirectLink.State.READY, DirectLink.State.OFF -> {
+                directNote.text = ""
+                directPill.visibility = View.GONE
             }
             DirectLink.State.NEEDS_PERMISSION -> {
-                directNote.text = if (Build.VERSION.SDK_INT >= 33) "Needs the Nearby devices permission to start a private Wi‑Fi."
-                    else "Needs location access to start a private Wi‑Fi (an Android rule; your location isn't used)."
+                directNote.text = if (Build.VERSION.SDK_INT >= 33) "Needs the Nearby devices permission"
+                    else "Needs location access (your location isn't used)"
                 ui.stylePill(directPill, "Allow", color(R.color.fab), color(R.color.on_fab)) {
                     host.requestPermissions(arrayOf(DirectLink.permission), 3)
                 }
             }
             DirectLink.State.NEEDS_LOCATION -> {
-                directNote.text = "Turn on Location: Android 12 and older need it to start a private Wi‑Fi."
+                directNote.text = "Needs Location turned on"
                 ui.stylePill(directPill, "Settings", color(R.color.fab), color(R.color.on_fab)) {
                     runCatching { host.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
                 }
             }
             DirectLink.State.UNSUPPORTED -> {
-                directNote.text = "This phone can't host a private Wi‑Fi while it's connected to Wi‑Fi."
-                ui.stylePill(directPill, "Not available", glass, color(R.color.ink_soft))
+                directNote.text = "Not on this phone while it uses Wi‑Fi"
+                directPill.visibility = View.GONE
             }
         }
+        (directNote.parent as View).visibility = if (directNote.text.isNullOrEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun updateTimer() {
