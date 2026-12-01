@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.text.InputType
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -80,10 +81,12 @@ internal class SendPanel(private val host: MainActivity) {
         messageText = ui.text(14f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
         PrivacyBlur.ifFound(messageText)
         addView(messageText, ui.lp(top = 12))
-        val (row, label) = ui.insight(R.drawable.ic_lock, color(R.color.green_tile))
-        label.text = "Nothing is sent until you tap Send and the other device accepts. Transfers are " +
-            "encrypted, and the other device is checked against the identity it announced."
-        addView(row, ui.lp(top = 12))
+        // How sending works, and the privacy notes: Settings › User guide (Guide.kt).
+        addView(ui.row {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ui.text(13f, color(R.color.ink_soft)) { text = "Encrypted · nothing goes until both sides agree" }, ui.lp(w = 0, weight = 1f))
+            addView(Guide.button(host, ui, "send"), ui.lp(w = WRAP_CONTENT, start = 8))
+        }, ui.lp(top = 12))
     }
 
     // ---------- lifecycle (driven by TransferScreen) ----------
@@ -135,7 +138,7 @@ internal class SendPanel(private val host: MainActivity) {
         PrivacyBlur.ifFound(pinTitle)
         addView(pinTitle)
         addView(ui.text(14f, color(R.color.ink_soft)) {
-            text = "It is shown in the receiving app's settings on that device."
+            text = "Shown in that device's receiving settings"
         }, ui.lp(top = 4))
         pinInput = input("PIN", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) { submitPin() }
         addView(pinInput, ui.lp(top = 12))
@@ -170,7 +173,7 @@ internal class SendPanel(private val host: MainActivity) {
         addView(head)
         queueEmpty = ui.text(14f, color(R.color.ink_soft)) {
             setLineSpacing(ui.dp(2).toFloat(), 1f)
-            text = "Pick files or photos here, or use Share › Andromon in Gallery, Files or another app."
+            text = "Pick files or photos, or share them to Andromon from any app"
         }
         addView(queueEmpty, ui.lp(top = 12))
         queueList = ui.column()
@@ -396,8 +399,7 @@ internal class SendPanel(private val host: MainActivity) {
         deviceEmpty.text = when {
             scanning -> "Looking for devices on this Wi‑Fi…"
             WifiServer.lanAddress() == null -> "Connect to the same Wi‑Fi as the other device."
-            else -> "No devices found. On your computer, open Andromon › Wi‑Fi transfer and turn it on, then tap " +
-                "Refresh. Still missing? On the computer click “Phone can't find this computer?” and tap Scan code here."
+            else -> "No devices found. Turn on Wi‑Fi transfer in Andromon on the computer, then Refresh."
         }
         if (WifiSend.probing) ui.setLabel(addressPill, "Checking…") else ui.setLabel(addressPill, "Enter address")
         val addressPills = addressPill.parent as View // "Enter address" and "Scan code", side by side

@@ -85,7 +85,6 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
     private val listener: () -> Unit = { refresh() }
     private var startAfterPermission = false
 
-    private lateinit var pageSub: TextView
     private lateinit var receiveBody: LinearLayout
     private var selectMode: (Int) -> Unit = {}
     private var sendMode = false
@@ -94,12 +93,11 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
     override fun build(): View = ui.column {
         val (bar, _) = ui.topBar("Transfer", host::goHome)
         addView(bar)
-        pageSub = ui.subtitle("Files between this phone and your computer over Wi‑Fi")
-        addView(pageSub, ui.lp(top = 6))
+        // Short on purpose: the how-to steps and the privacy notes are in Settings › User guide (Guide.kt).
         // Receive | Send: the Send side lives in SendPanel (SendScreen.kt).
         val (modeSwitch, select) = segmented(ui, listOf("Receive", "Send")) { setMode(it == 1, remember = true) }
         selectMode = select
-        addView(modeSwitch, ui.lp(top = 20))
+        addView(modeSwitch, ui.lp(top = 16))
         receiveBody = ui.column {
             // Requests and progress go first, so Accept is on screen without scrolling.
             addView(askCard(), ui.lp(top = 12))
@@ -107,10 +105,6 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
             addView(heroCard(), ui.lp(top = 12))
             addView(recentCard(), ui.lp(top = 12))
             addView(directCard(), ui.lp(top = 12))
-            val (row, label) = ui.insight(R.drawable.ic_lock, color(R.color.green_tile))
-            label.text = "Nothing is saved until you tap Accept. Transfers are encrypted, and only " +
-                "devices on the same Wi‑Fi can see this phone while receiving is on."
-            addView(row, ui.lp(top = 12))
         }
         addView(receiveBody)
         addView(sendPanel.view.apply { visibility = View.GONE })
@@ -184,22 +178,21 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
         hero.addView(ui.row {
             heroDot = View(context)
             addView(heroDot, ui.lp(w = ui.dp(8), h = ui.dp(8)))
-            heroLabel = ui.text(15f, color(R.color.ink), ui.medium) { text = "Receive from your computer" }
-            addView(heroLabel, ui.lp(w = 0, weight = 1f, start = 10))
-            addView(ui.chipIcon(R.drawable.ic_wifi, 40))
+            heroLabel = ui.text(13f, color(R.color.ink), ui.medium) { text = "Receive from your computer" }
+            addView(heroLabel, ui.lp(w = 0, weight = 1f, start = 8))
+            addView(Guide.button(host, ui, "receive"), ui.lp(w = WRAP_CONTENT, start = 8))
         })
-        heroTitle = ui.text(34f, color(R.color.ink), ui.light) {
+        heroTitle = ui.text(26f, color(R.color.ink), ui.regular) {
             letterSpacing = -0.02f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
         }
-        hero.addView(heroTitle, ui.lp(top = 4))
-        heroSub = ui.text(14f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        hero.addView(heroSub, ui.lp(top = 8))
-        heroSteps = ui.text(14f, color(R.color.ink)) {
-            setLineSpacing(ui.dp(4).toFloat(), 1f)
-            background = ui.rounded(color(R.color.glass_strong), 18)
-            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        hero.addView(heroTitle, ui.lp(top = 8))
+        heroSub = ui.text(13f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
+        hero.addView(heroSub, ui.lp(top = 2))
+        heroSteps = ui.text(13f, color(R.color.ink), ui.medium) {
+            background = ui.rounded(color(R.color.glass_strong), 14)
+            setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
         }
-        hero.addView(heroSteps, ui.lp(top = 14))
+        hero.addView(heroSteps, ui.lp(top = 10))
 
         details = ui.column { setPadding(0, 0, ui.dp(6), 0) }
         val (nRow, nValue) = ui.keyValue("Shown as")
@@ -218,8 +211,8 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
         details.addView(fRow, ui.lp(top = 10))
         hero.addView(details)
 
-        toggle = ui.action("", R.drawable.ic_power) { toggle() }
-        hero.addView(toggle, ui.lp(top = 18))
+        toggle = ui.pill("", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_power) { toggle() }.apply { minHeight = ui.dp(46) }
+        hero.addView(toggle, ui.lp(top = 14))
         messageText = ui.text(14f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
         PrivacyBlur.ifFound(messageText)
         hero.addView(messageText, ui.lp(top = 12))
@@ -233,7 +226,8 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
             directPill = ui.smallPill("")
             addView(directPill, ui.lp(w = WRAP_CONTENT, start = 8))
         }
-        headSub.text = "Faster for big files from your computer"
+        headSub.text = "Faster for big files · what is it?"
+        headSub.setOnClickListener { Guide.open(host, "direct") }
         headSub.maxLines = 2
         addView(head)
         directNote = ui.text(14f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
@@ -383,12 +377,12 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
             else -> "Receiving is off"
         }
         heroSub.text = when {
-            !lan -> "Connect this phone to the same Wi‑Fi as your computer. Or turn on this phone's hotspot and connect the computer to it."
-            on -> "Your computer can now find this phone on the Wi‑Fi."
-            else -> "Turn on so your computer can find this phone and send it files."
+            !lan -> "Join your computer's Wi‑Fi, or use this phone's hotspot"
+            on -> "Your computer can see this phone"
+            else -> "Turn on to get files from your computer"
         }
         heroSteps.visibility = if (on) View.VISIBLE else View.GONE
-        heroSteps.text = "On your computer:\n1  Open Andromon › Wi‑Fi transfer\n2  Click Send files… next to this phone"
+        heroSteps.text = "On the computer: Wi‑Fi transfer › Send files…"
         details.visibility = if (on) View.VISIBLE else View.GONE
         nameValue.text = WifiReceive.alias
         val addr = WifiServer.lanAddress()
@@ -431,8 +425,7 @@ internal class TransferScreen(host: MainActivity) : Screen(host) {
         }
         if (r != null) {
             askDirect.visibility = if (r.direct) View.VISIBLE else View.GONE
-            askDirect.text = "Direct link: for this transfer your computer joins a private Wi‑Fi network from this " +
-                "phone, which is faster. Android needs this app open to start it."
+            askDirect.text = "Direct link: faster, over a private Wi‑Fi from this phone. Keep this app open."
         }
         if (r != null && askCard.tag != r.id) {
             askCard.tag = r.id

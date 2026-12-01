@@ -219,6 +219,10 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
             }, ui.lp(top = 12))
         }
 
+        // Guide.kt: the how-to steps from the PC link and Transfer screens, kept here so those stay short.
+        page("guide", R.drawable.ic_book, "User guide", "Connecting, sending and receiving files, privacy") {
+            addView(Guide.build(host, ui), ui.lp(top = 20))
+        }
         page("about", R.drawable.ic_info, "About", "Version, updates, your data and licences") {
             addView(ui.glassCard(6) {
                 val version = runCatching { host.packageManager.getPackageInfo(host.packageName, 0).versionName }.getOrNull()
@@ -292,6 +296,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
     override fun onShow() {
         view // builds the pages on first use
         pending?.let { key -> pages.firstOrNull { it.key == key }?.let(::showPage) }
+        if (open?.key == "guide") Guide.showPending()
         pending = null
         refresh(); privileged.onShow()
     }

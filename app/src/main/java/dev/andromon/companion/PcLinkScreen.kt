@@ -87,7 +87,6 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     private lateinit var connectTop: LinearLayout
     private lateinit var connectBottom: LinearLayout
     private lateinit var wifiSub: TextView
-    private lateinit var wifiSteps: LinearLayout
     private lateinit var wifiPill: TextView
     private val numbers = NumberFormat.getIntegerInstance()
 
@@ -99,11 +98,11 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
 
     override fun build(): View = ui.column {
         clipToPadding = false // the card's glow reaches into the page margin
+        // Short on purpose: the how-to steps are in Settings › User guide (Guide.kt).
         addView(ui.topBar("PC link", host::goHome).first)
-        addView(ui.subtitle("How Andromon on your computer reaches this phone"), ui.lp(top = 6))
         val card = heroCard()
         val s = glow.spread
-        addView(card, ui.lp().apply { marginStart = -s; marginEnd = -s; topMargin = ui.dp(20) - s; bottomMargin = -s })
+        addView(card, ui.lp().apply { marginStart = -s; marginEnd = -s; topMargin = ui.dp(16) - s; bottomMargin = -s })
         connectGroup = ui.column {
             val head = ui.section("How to connect")
             connectTitle = head.getChildAt(0) as TextView
@@ -125,11 +124,6 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         addView(permissionsCard(), ui.lp(top = 12))
         connectBottom = ui.column()
         addView(connectBottom)
-        addView(ui.text(12f, color(R.color.ink_soft)) {
-            text = "Your messages, contacts and call log only go to Andromon, on computers you connect or pair."
-            gravity = Gravity.CENTER
-            setLineSpacing(ui.dp(2).toFloat(), 1f)
-        }, ui.lp(top = 20))
     }
 
     override fun onShow() {
@@ -251,41 +245,13 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         addView(permList, ui.lp(top = 8))
     }
 
-    /** USB: one line, with the four steps tucked behind "How". */
+    /** USB: one line; the steps are in the guide. */
     private fun usbCard() = ui.glassCard(16) {
-        val steps = ui.column { visibility = View.GONE }
-        val how = ui.smallPill("How")
-        val (head, sub) = ui.cardHeader(R.drawable.ic_usb, "USB cable") { addView(how, ui.lp(w = WRAP_CONTENT, start = 8)) }
+        val (head, sub) = ui.cardHeader(R.drawable.ic_usb, "USB cable") {
+            addView(Guide.button(host, ui, "usb"), ui.lp(w = WRAP_CONTENT, start = 8))
+        }
         sub.text = "Plug in, then click Connect in Andromon"
         addView(head)
-        stepList(steps, listOf(
-            "Use a USB cable that carries data.",
-            "Turn on Developer options › USB debugging.",
-            "Open Andromon on the computer and click Connect.",
-            "Tap Allow when the phone asks.",
-        ))
-        addView(steps, ui.lp(top = 4))
-        fun show(open: Boolean) {
-            steps.visibility = if (open) View.VISIBLE else View.GONE
-            ui.stylePill(how, if (open) "Hide" else "How", color(R.color.glass_strong), color(R.color.ink)) { show(!open) }
-        }
-        show(LinkStats.hello(host) == null) // open until this phone has been linked once
-    }
-
-    private fun stepList(into: LinearLayout, steps: List<String>) {
-        into.removeAllViews()
-        steps.forEachIndexed { i, step ->
-            into.addView(ui.row {
-                gravity = Gravity.TOP
-                addView(ui.text(13f, color(R.color.on_fab), ui.medium) {
-                    text = "${i + 1}"
-                    gravity = Gravity.CENTER
-                    background = ui.circle(color(R.color.fab))
-                }, ui.lp(w = ui.dp(24), h = ui.dp(24)))
-                addView(ui.text(14f, color(R.color.ink)) { text = step; setLineSpacing(ui.dp(2).toFloat(), 1f) },
-                    ui.lp(w = 0, weight = 1f, start = 12).apply { topMargin = ui.dp(2) })
-            }, ui.lp(top = 12))
-        }
     }
 
     /**
@@ -294,13 +260,10 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
      * Developer options are still off.
      */
     private fun wirelessCard() = ui.glassCard(16) {
-        val (head, sub) = ui.cardHeader(R.drawable.ic_wifi, "Wi‑Fi")
-        wifiSub = sub.apply { maxLines = 5; ellipsize = null; setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(head)
-        wifiSteps = ui.column()
-        addView(wifiSteps, ui.lp(top = 2))
         wifiPill = ui.smallPill("")
-        addView(wifiPill, ui.lp(w = WRAP_CONTENT, top = 14))
+        val (head, sub) = ui.cardHeader(R.drawable.ic_wifi, "Wi‑Fi") { addView(wifiPill, ui.lp(w = WRAP_CONTENT, start = 8)) }
+        wifiSub = sub.apply { maxLines = 2; setLineSpacing(ui.dp(2).toFloat(), 1f) }
+        addView(head)
     }
 
     // ---------- quick actions ----------
@@ -393,11 +356,11 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
                 // Settings › PC link › Lock the PC link: nothing is read until the person unlocks.
                 heroTitle.text = "Locked"
                 if (CompanionService.waiting) {
-                    heroSub.text = "A computer is waiting. Unlock to let it read your data."
+                    heroSub.text = "A computer is waiting. Unlock to continue."
                     heroDetail.text = if (hello != null && name != "Your computer") "$name wants to connect." else ""
                 } else {
-                    heroSub.text = "Andromon can't read anything until you unlock the link"
-                    heroDetail.text = "When Andromon on your computer connects, a notification asks for your PIN."
+                    heroSub.text = "Nothing can be read until you unlock"
+                    heroDetail.text = ""
                 }
             }
             linked -> {
@@ -409,14 +372,14 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
             }
             on -> {
                 heroTitle.text = "Waiting for ${if (name == "Your computer") "your computer" else name}"
-                heroSub.text = "Connect with the USB cable or over Wi‑Fi, then open Andromon on the computer."
+                heroSub.text = "Open Andromon on the computer to link"
                 heroDetail.text = hello?.let { "Last linked ${ago(LinkStats.lastTouch.takeIf { t -> t > 0 } ?: it.time)}." }.orEmpty()
             }
             else -> {
                 heroTitle.text = "Link is off"
                 heroSub.text = "Andromon can't reach this phone"
-                heroDetail.text = if (Prefs.linkPaused(host)) "You stopped it, so Andromon won't start it again by itself. Tap Start when you want it back."
-                    else "Start the link here. Andromon can also start it itself over USB."
+                heroDetail.text = if (Prefs.linkPaused(host)) "You stopped it. Start it to link again."
+                    else "Andromon can also start it over USB."
             }
         }
         heroDetail.visibility = if (heroDetail.text.isNullOrEmpty()) View.GONE else View.VISIBLE
@@ -508,38 +471,26 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         val wifiOn = Settings.Global.getInt(cr, ADB_WIFI, 0) == 1
         // Granted by Andromon during its one-time USB setup ("Use this phone without the cable").
         val canSwitch = host.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
-        fun open(action: String): () -> Unit = { runCatching { host.startActivity(Intent(action)) } }
         wifiPill.visibility = View.VISIBLE
-        wifiSteps.removeAllViews()
+        val glass = color(R.color.glass_strong); val ink = color(R.color.ink)
         when {
             Build.VERSION.SDK_INT < 30 -> {
-                wifiSub.text = "Needs Android 11 or newer. Use the USB cable instead."
+                wifiSub.text = "Needs Android 11 or newer"
                 wifiPill.visibility = View.GONE
             }
             !devOn -> {
-                // Wireless debugging lives in Developer options: say how to get there instead of hiding everything.
-                wifiSub.text = "Developer options are off. Wireless debugging is part of them, so turn them on first:"
-                stepList(wifiSteps, listOf(
-                    "Open Settings › About phone (on some phones: › Software information).",
-                    "Tap Build number seven times, until the phone says you are a developer.",
-                    "Connect once with the USB cable and click “Use this phone without the cable” in Andromon.",
-                ))
-                ui.stylePill(wifiPill, "Open About phone", color(R.color.fab), color(R.color.on_fab), null, open(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                // Wireless debugging lives in Developer options; the guide says how to turn them on.
+                wifiSub.text = "Turn on Developer options first"
+                ui.stylePill(wifiPill, "Guide", glass, ink, null) { Guide.open(host, "devopts") }
             }
             canSwitch -> {
-                wifiSub.text = if (wifiOn) "On · pick this phone in Andromon (same Wi‑Fi)"
-                else "Use Andromon without the cable, on the same Wi‑Fi"
-                if (wifiOn) ui.stylePill(wifiPill, "Turn off Wi‑Fi connection", color(R.color.glass_strong), color(R.color.ink), null) { setAdbWifi(false) }
-                else ui.stylePill(wifiPill, "Turn on Wi‑Fi connection", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_wifi) { setAdbWifi(true) }
+                wifiSub.text = if (wifiOn) "On · pick this phone in Andromon" else "No cable, same Wi‑Fi"
+                if (wifiOn) ui.stylePill(wifiPill, "Turn off", glass, ink, null) { setAdbWifi(false) }
+                else ui.stylePill(wifiPill, "Turn on", color(R.color.fab), color(R.color.on_fab), null) { setAdbWifi(true) }
             }
             else -> {
-                wifiSub.text = "Set up once over USB: in Andromon, click “Use this phone without the cable”. Or pair by hand:"
-                stepList(wifiSteps, listOf(
-                    "Open Developer options › Wireless debugging and turn it on.",
-                    "Tap Pair device with QR code.",
-                    "Scan the code Andromon shows under Connect › Wi‑Fi.",
-                ))
-                ui.stylePill(wifiPill, "Open Developer options", color(R.color.glass_strong), color(R.color.ink), null, open(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                wifiSub.text = "Set up once over USB"
+                ui.stylePill(wifiPill, "Guide", glass, ink, null) { Guide.open(host, "wifi") }
             }
         }
     }
@@ -559,8 +510,8 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
             // Android ignores the switch when the phone isn't on a Wi‑Fi network: say so instead
             // of leaving the button looking as if the tap did nothing.
             if (on && Settings.Global.getInt(host.contentResolver, ADB_WIFI, 0) != 1) {
-                wifiSub.text = if (WifiServer.wifiLink(host) == null) "Android didn't turn it on: connect this phone to a Wi‑Fi network first"
-                    else "Android didn't turn it on. Try again, or use Developer options › Wireless debugging"
+                wifiSub.text = if (WifiServer.wifiLink(host) == null) "Connect this phone to Wi‑Fi first"
+                    else "Didn't turn on. Try again"
             }
         }, 6000)
     }
@@ -634,14 +585,11 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
                 setOnClickListener { Perms.ensure(host, Perms.NOTIFICATION_ACCESS) }
             }
         })
-        val notes = ArrayList<String>()
-        if (missing.any(::blocked)) notes += "Android won't ask again for some of these. Allow them in App info › Permissions."
+        // Why some can't be allowed here (App info, install over USB): in the guide.
         val restricted = listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CALL_LOG)
-        if (missing.any { it in restricted }) notes += "Android only allows message and call-log access when Andromon installs " +
-            "this app over USB, not when the APK is opened on the phone."
-        if (notes.isNotEmpty()) permList.addView(ui.text(13f, color(R.color.ink_soft)) {
-            text = notes.joinToString("\n\n")
-            setLineSpacing(ui.dp(2).toFloat(), 1f)
-        }, ui.lp(top = 10))
+        if (missing.any(::blocked) || missing.any { it in restricted }) permList.addView(ui.row {
+            addView(ui.text(13f, color(R.color.ink_soft)) { text = "Can't allow one?" }, ui.lp(w = 0, weight = 1f))
+            addView(Guide.button(host, ui, "access"), ui.lp(w = WRAP_CONTENT, start = 8))
+        }, ui.lp(top = 8))
     }
 }
