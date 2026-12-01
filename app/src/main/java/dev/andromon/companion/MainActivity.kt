@@ -103,6 +103,8 @@ class MainActivity : Activity() {
         // Allowed: the activity is in the foreground. Andromon's autostart always starts it.
         if (Prefs.startLinkOnOpen(this) || autostart) CompanionService.start(this)
         ui = Ui(this)
+        accentBuilt = Accent.signature(this)
+        Accent.listen(onAccent)
         // Off the main thread: both read settings files and talk to system services, which held up
         // the first screen. The app is in the foreground, so the watch service may still start.
         val app = applicationContext
@@ -310,6 +312,16 @@ class MainActivity : Activity() {
         outState.putBoolean("tour_pending", tourPending)
     }
 
+    // Colour theme (Accent.kt): the computer can change it while the app is open. Every colour is read
+    // when the screens are built, so the activity draws itself again; in the background, on return.
+    private var accentBuilt = ""
+    private val onAccent = { if (resumed && Accent.signature(this) != accentBuilt) recreate() }
+
+    override fun onDestroy() {
+        Accent.unlisten(onAccent)
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
@@ -323,6 +335,7 @@ class MainActivity : Activity() {
         acceptOnResume?.let { WifiReceive.respond(it, true) }
         acceptOnResume = null
         screens[current].onShow()
+        onAccent()
     }
 
     override fun onPause() {

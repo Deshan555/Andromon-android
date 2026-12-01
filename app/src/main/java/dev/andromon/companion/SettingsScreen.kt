@@ -28,6 +28,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
     override val navColor = R.color.bg
 
     private lateinit var themeValue: TextView
+    private lateinit var accentValue: TextView
     private lateinit var textSizeValue: TextView
     private lateinit var contrastSwitch: Switch
     private lateinit var boldSwitch: Switch
@@ -94,6 +95,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
         page("display", R.drawable.ic_moon, "Display", "Theme, text size, contrast, motion and blur") {
             addView(ui.glassCard(6) {
                 themeValue = valueRow(R.drawable.ic_moon, "Theme", "Light, dark or the same as your phone") { pickTheme() }
+                accentValue = valueRow(R.drawable.ic_palette, "Colour theme", "The accent colour of cards and charts. Matches Andromon on your computer unless you pick one") { pickAccent() }
             }, ui.lp(top = 20))
             // Each of these redraws the app (like Theme), so the switches only act on a real change.
             addView(ui.section("Accessibility"), ui.lp(top = 26))
@@ -297,6 +299,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
 
     private fun refresh() {
         themeValue.text = Prefs.theme(host).label
+        accentValue.text = Accent.choice(host).let { c -> Accent.THEMES.firstOrNull { it.id == c }?.label ?: "Computer's" }
         textSizeValue.text = Prefs.textSize(host).label
         contrastSwitch.isChecked = Prefs.highContrast(host)
         boldSwitch.isChecked = Prefs.boldText(host)
@@ -463,6 +466,26 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
                 if (which != current) {
                     Prefs.setTheme(host, options[which])
                     redraw() // reloads every colour; Settings opens on the same page again
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Accent.kt: the computer's colour theme, or one of the same five themes chosen here. */
+    private fun pickAccent() {
+        val ids = listOf(Accent.SAME_AS_PC) + Accent.THEMES.map { it.id }
+        val labels = listOf("Same as computer (${Accent.pcLabel(host)})") + Accent.THEMES.map { it.label }
+        val current = ids.indexOf(Accent.choice(host))
+        AlertDialog.Builder(host)
+            .setTitle("Colour theme")
+            .setSingleChoiceItems(labels.toTypedArray(), current) { d, which ->
+                d.dismiss()
+                if (which != current) {
+                    val before = Accent.signature(host)
+                    Accent.setChoice(host, ids[which])
+                    // Same colours (say Ocean here and on the computer): just show the new choice.
+                    if (Accent.signature(host) != before) redraw() else refresh()
                 }
             }
             .setNegativeButton("Cancel", null)

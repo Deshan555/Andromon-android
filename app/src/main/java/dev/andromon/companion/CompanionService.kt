@@ -73,8 +73,8 @@ class CompanionService : Service() {
 
         /** What a locked link answers to everything but [OPEN_WHILE_LOCKED]. Andromon looks for the `locked:` prefix. */
         const val LOCKED_ERROR = "locked: The PC link is locked. Unlock it on the phone (Andromon Companion) to continue."
-        /** Answered while locked: the version check, the computer's name for the unlock screen, and disconnecting. */
-        private val OPEN_WHILE_LOCKED = setOf("info", "link.hello", "stop")
+        /** Answered while locked: the version check, the computer's name (and colour theme) for the unlock screen, and disconnecting. */
+        private val OPEN_WHILE_LOCKED = setOf("info", "link.hello", "link.accent", "stop")
 
         @Volatile var running = false
             private set

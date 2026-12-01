@@ -56,9 +56,14 @@ internal class Ui(private val ctx: Context) {
     // Settings › Accessibility. Read once: changing one recreates the activity, and with it this Ui.
     private val highContrast = Prefs.highContrast(ctx)
     private val boldText = Prefs.boldText(ctx)
+    // Settings › Appearance › Colour theme (Accent.kt); a change recreates the activity too.
+    private val accent = Accent.Mapper(ctx)
 
-    /** With high contrast on, grey text, faint marks and hairlines step up to the next stronger colour. */
-    fun color(id: Int): Int = ctx.getColor(if (!highContrast) id else when (id) {
+    /**
+     * With high contrast on, grey text, faint marks and hairlines step up to the next stronger colour.
+     * The accent colours (pastels, hero gradient, chart green) follow the colour theme.
+     */
+    fun color(id: Int): Int = accent.color(id) ?: ctx.getColor(if (!highContrast) id else when (id) {
         R.color.ink_soft -> R.color.ink
         R.color.ink_faint, R.color.line -> R.color.ink_soft
         else -> id

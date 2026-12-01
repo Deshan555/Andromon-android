@@ -38,8 +38,13 @@ class Api(private val ctx: Context) {
         "contacts.update", "contacts.delete", "contacts.photo", "contacts.setPhoto" -> ContactsEdit(ctx).call(method, p)
         "sms.restore", "calls.restore" -> Restore(ctx).call(method, p)
         "battery.health" -> BatteryLog.healthReport(ctx)
-        // The computer names itself for the PC link screen: {computer, os, app}, all optional strings.
-        "link.hello" -> LinkStats.hello(ctx, p.optString("computer"), p.optString("os"), p.optString("app"))
+        // The computer names itself for the PC link screen: {computer, os, app}, all optional strings,
+        // and its colour theme {accent, accentColor} (Accent.kt), also sent alone when it changes.
+        "link.hello" -> {
+            if (p.has("accent")) Accent.fromPc(ctx, p.optString("accent"), p.optString("accentColor"))
+            LinkStats.hello(ctx, p.optString("computer"), p.optString("os"), p.optString("app"))
+        }
+        "link.accent" -> Accent.fromPc(ctx, p.optString("accent"), p.optString("accentColor"))
         else -> when {
             method.startsWith("mms.") -> Mms(ctx).call(method, p)
             method.startsWith("calendar.") -> CalendarApi(ctx).call(method, p)

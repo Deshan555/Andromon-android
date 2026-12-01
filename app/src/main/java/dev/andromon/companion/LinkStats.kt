@@ -241,7 +241,7 @@ internal object LinkStats {
 
     /** How a request reads in the activity list; null for the ones too small to mention. */
     private fun describe(method: String): String? = when (method) {
-        "info", "link.hello", "notif.status", "notif.icon", "apps.icons", "media.thumbs", "mms.part", "contacts.photo" -> null
+        "info", "link.hello", "link.accent", "notif.status", "notif.icon", "apps.icons", "media.thumbs", "mms.part", "contacts.photo" -> null
         "sms.list" -> "Read your messages"
         "sms.send" -> "Sent a text message"
         "sms.restore" -> "Restored text messages"
