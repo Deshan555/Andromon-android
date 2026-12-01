@@ -98,6 +98,10 @@ internal object Prefs {
     fun reduceMotionPref(ctx: Context) = sp(ctx).getBoolean("a11y_motion", false)
     fun setReduceMotion(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("a11y_motion", on).apply()
 
+    /** Settings › Display › Glow around the PC link card ([GlowFrame]) while a computer is linked. Off by default. */
+    fun linkGlow(ctx: Context) = sp(ctx).getBoolean("link_glow", false)
+    fun setLinkGlow(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("link_glow", on).apply()
+
     /** Settings › Display › Blur personal data: names, numbers, addresses and messages drawn blurred ([PrivacyBlur]). Off by default. */
     fun blurPersonal(ctx: Context) = sp(ctx).getBoolean("blur_personal", false)
     fun setBlurPersonal(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("blur_personal", on).apply()

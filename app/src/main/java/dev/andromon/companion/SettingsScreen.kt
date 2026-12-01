@@ -33,6 +33,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
     private lateinit var contrastSwitch: Switch
     private lateinit var boldSwitch: Switch
     private lateinit var motionSwitch: Switch
+    private lateinit var glowSwitch: Switch
     private lateinit var blurSwitch: Switch
     private lateinit var linkSwitch: Switch
     private lateinit var lockRow: UiRows.Row
@@ -96,6 +97,8 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
             addView(ui.glassCard(6) {
                 themeValue = valueRow(R.drawable.ic_moon, "Theme", "Light, dark or the same as your phone") { pickTheme() }
                 accentValue = valueRow(R.drawable.ic_palette, "Colour theme", "The accent colour of cards and charts. Matches Andromon on your computer unless you pick one") { pickAccent() }
+                glowSwitch = switchRow(R.drawable.ic_sparkles, "Glow around the PC link card",
+                    "A soft, moving colour glow while a computer is linked") { on -> Prefs.setLinkGlow(host, on) }
             }, ui.lp(top = 20))
             // Each of these redraws the app (like Theme), so the switches only act on a real change.
             addView(ui.section("Accessibility"), ui.lp(top = 26))
@@ -304,6 +307,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
         contrastSwitch.isChecked = Prefs.highContrast(host)
         boldSwitch.isChecked = Prefs.boldText(host)
         motionSwitch.isChecked = Prefs.reduceMotionPref(host)
+        glowSwitch.isChecked = Prefs.linkGlow(host)
         blurSwitch.isChecked = PrivacyBlur.enabled(host)
         linkSwitch.isChecked = Prefs.startLinkOnOpen(host)
         refreshLock()

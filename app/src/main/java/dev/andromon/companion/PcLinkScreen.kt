@@ -67,9 +67,11 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     private lateinit var heroDetail: TextView
     /** Phone ⇄ computer animation in the card while a computer is linked. */
     private lateinit var flow: LinkFlow
+    /** The glow around the card while a computer is linked. */
+    private lateinit var glow: GlowFrame
     /** The big button: Start while the link is off, Unlock while it is locked. */
     private lateinit var startStop: TextView
-    /** The small button while the link runs: Stop the link. */
+    /** The small button at the top while the link runs: Stop. */
     private lateinit var stopPill: TextView
     private lateinit var actionNote: TextView
     private lateinit var permSub: TextView
@@ -96,9 +98,12 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     private val onStats: () -> Unit = { refreshLink(); refreshActivity() }
 
     override fun build(): View = ui.column {
+        clipToPadding = false // the card's glow reaches into the page margin
         addView(ui.topBar("PC link", host::goHome).first)
         addView(ui.subtitle("How Andromon on your computer reaches this phone"), ui.lp(top = 6))
-        addView(heroCard(), ui.lp(top = 20))
+        val card = heroCard()
+        val s = glow.spread
+        addView(card, ui.lp().apply { marginStart = -s; marginEnd = -s; topMargin = ui.dp(20) - s; bottomMargin = -s })
         connectGroup = ui.column {
             val head = ui.section("How to connect")
             connectTitle = head.getChildAt(0) as TextView
@@ -137,6 +142,7 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
 
     override fun onHide() {
         flow.stop()
+        glow.stop()
         CompanionService.stateListener = null
         LinkStats.unlisten(onStats)
         handler.removeCallbacks(tick)
@@ -146,35 +152,50 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
 
     // ---------- sections ----------
 
-    /** The status card: linked or not, how and for how long, the computer's name; Start or Unlock, and Stop. */
-    private fun heroCard() = ui.heroCard(18) {
-        addView(ui.row {
-            addView(ui.chipIcon(R.drawable.ic_desktop))
-            addView(ui.text(15f, color(R.color.ink), ui.medium) { text = "Andromon link" }, ui.lp(w = 0, weight = 1f, start = 10))
-            val (row, dot, label) = ui.dotLabel()
-            statusDot = dot; statusText = label.apply { setTextColor(color(R.color.ink)); typeface = ui.medium }
-            row.background = ui.rounded(color(R.color.glass), 50)
-            row.setPadding(ui.dp(12), ui.dp(7), ui.dp(14), ui.dp(7))
-            addView(row, ui.lp(w = WRAP_CONTENT, start = 8))
-        })
-        heroTitle = ui.text(34f, color(R.color.ink), ui.regular) {
-            letterSpacing = -0.03f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+    /**
+     * The status card, kept short: the state and Stop on one line, the computer's name, one or two
+     * small lines on how and since when, the flowing dots while linked, and Start or Unlock when
+     * needed. While a computer is linked it can glow ([GlowFrame], a setting, off by default).
+     */
+    private fun heroCard(): View {
+        val card = ui.heroCard(16) {
+            addView(ui.row {
+                val (row, dot, label) = ui.dotLabel()
+                statusDot = dot
+                statusText = label.apply { setTextColor(color(R.color.ink)); typeface = ui.medium; textSize = 13f }
+                (dot.layoutParams as LinearLayout.LayoutParams).apply { width = ui.dp(7); height = ui.dp(7) }
+                (label.layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(6)
+                row.background = ui.rounded(color(R.color.glass), 50)
+                row.setPadding(ui.dp(10), ui.dp(5), ui.dp(12), ui.dp(5))
+                addView(row, ui.lp(w = WRAP_CONTENT))
+                addView(ui.spacer(), ui.lp(w = 0, h = 1, weight = 1f))
+                stopPill = ui.pill("Stop", color(R.color.glass), color(R.color.ink), R.drawable.ic_power) { CompanionService.stopByUser(host) }.apply {
+                    textSize = 13f; minHeight = ui.dp(32); setPadding(ui.dp(12), 0, ui.dp(14), 0)
+                    contentDescription = "Stop the link"
+                }
+                stopPill.visibility = View.GONE
+                addView(stopPill, ui.lp(w = WRAP_CONTENT, start = 8))
+            })
+            heroTitle = ui.text(24f, color(R.color.ink), ui.regular) {
+                letterSpacing = -0.02f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+            }
+            addView(heroTitle, ui.lp(top = 10))
+            heroSub = ui.text(13f, color(R.color.ink), ui.medium) { setLineSpacing(ui.dp(1).toFloat(), 1f) }
+            addView(heroSub, ui.lp(top = 2))
+            // The computer's name (Pii.addKnown in refreshLink()); "Ready" and "Link is off" stay readable.
+            PrivacyBlur.ifFound(heroTitle)
+            PrivacyBlur.ifFound(heroSub)
+            heroDetail = ui.text(12f, color(R.color.ink)) { setLineSpacing(ui.dp(1).toFloat(), 1f); alpha = 0.8f }
+            addView(heroDetail, ui.lp(top = 2))
+            flow = LinkFlow(host, ui).apply { visibility = View.GONE }
+            addView(flow, ui.lp(top = 12))
+            startStop = ui.pill("Start", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_power) { togglePcLink() }.apply {
+                minHeight = ui.dp(44)
+            }
+            addView(startStop, ui.lp(top = 14))
         }
-        addView(heroTitle, ui.lp(top = 16))
-        heroSub = ui.text(14f, color(R.color.ink), ui.medium) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(heroSub, ui.lp(top = 8))
-        // The computer's name (Pii.addKnown in refreshLink()); "Ready" and "Link is off" stay readable.
-        PrivacyBlur.ifFound(heroTitle)
-        PrivacyBlur.ifFound(heroSub)
-        heroDetail = ui.text(13f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(heroDetail, ui.lp(top = 4))
-        flow = LinkFlow(host, ui).apply { visibility = View.GONE }
-        addView(flow, ui.lp(top = 14))
-        startStop = ui.action("Start", R.drawable.ic_power) { togglePcLink() }
-        addView(startStop, ui.lp(top = 18))
-        stopPill = ui.pill("Stop the link", color(R.color.glass), color(R.color.ink), R.drawable.ic_power) { CompanionService.stopByUser(host) }
-        stopPill.visibility = View.GONE
-        addView(stopPill, ui.lp(w = WRAP_CONTENT, top = 16))
+        glow = GlowFrame(host, ui).apply { addView(card) }
+        return glow
     }
 
     /** Four things people come here to do, in one row of labelled icons. */
@@ -403,13 +424,15 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         val moving = linked && !locked
         flow.visibility = if (moving) View.VISIBLE else View.GONE
         if (moving) flow.start() else flow.stop()
+        // Settings › Display › Glow around the PC link card; off by default.
+        glow.glowing = moving && Prefs.linkGlow(host)
+        glow.start()
         // The big button only starts or unlocks; while the link runs, Stop is the small button.
-        ui.stylePill(startStop, if (locked) "Unlock" else "Start", color(R.color.fab), color(R.color.on_fab),
+        ui.stylePill(startStop, if (locked) "Unlock" else "Start the link", color(R.color.fab), color(R.color.on_fab),
             if (locked) R.drawable.ic_lock else R.drawable.ic_power) { togglePcLink() }
         startStop.contentDescription = if (locked) "Unlock the PC link" else "Start the PC link"
         startStop.visibility = if (!on || locked) View.VISIBLE else View.GONE
         stopPill.visibility = if (on) View.VISIBLE else View.GONE
-        (stopPill.layoutParams as LinearLayout.LayoutParams).topMargin = ui.dp(if (locked) 10 else 18)
 
         // How to connect: right under the status card until a computer is linked, then at the end.
         val target = if (linked) connectBottom else connectTop
