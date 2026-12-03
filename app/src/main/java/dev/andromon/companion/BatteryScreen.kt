@@ -9,14 +9,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.format.DateUtils
-import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
 import android.widget.TextView
@@ -24,7 +22,8 @@ import android.widget.TextView
 /**
  * Battery level, condition and details as Android reports them. Battery Saver is a real switch
  * when the app may change it ([BatterySaver]); Dark theme shows the current setting and opens it.
- * The Saver and Freezer screens open from here.
+ * The Saver and Freezer screens open from here. The explanations are in Settings › User guide ›
+ * Battery (Guide.kt).
  */
 internal class BatteryScreen(host: MainActivity) : Screen(host) {
 
@@ -32,58 +31,35 @@ internal class BatteryScreen(host: MainActivity) : Screen(host) {
     override val navIcon = R.drawable.ic_battery
     override val navColor = R.color.bg
 
-    private lateinit var battery: BatteryView
-    private lateinit var level: TextView
-    private lateinit var status: TextView
-    private lateinit var condIcon: ImageView
-    private lateinit var condTitle: TextView
-    private lateinit var condSub: TextView
-    private lateinit var condCard: View
+    /** The charge as a battery: ten cells, a bolt while charging. */
+    private val glyph by lazy {
+        BatteryGlyph(host).apply {
+            colors(color(R.color.ink), color(R.color.chip), color(R.color.green_dot), color(R.color.peach_dot), color(R.color.danger), color(R.color.surface))
+        }
+    }
+    private val hero by lazy { StatusHero(ui, visual = glyph, surface = StatusHero.Surface.HERO, visualDp = 66).also { softCard(ui, it) } }
+    /** Temperature, voltage, health and charge cycles, across the card. */
+    private lateinit var strip: List<TextView>
     private lateinit var details: LinearLayout
     private lateinit var saverSwitch: android.widget.Switch
     private lateinit var darkState: TextView
     private var receiver: BroadcastReceiver? = null
     private val history by lazy { BatteryHistoryPanel(host) }
 
+    // Laid out like Memory: the soft lime card (the battery, Battery usage, a strip of figures), then the details.
     override fun build(): View = ui.column {
-        addView(ui.topBar("Battery", host::goHome, R.drawable.ic_bolt, "Battery usage") {
-            open(Intent.ACTION_POWER_USAGE_SUMMARY)
-        }.first)
+        addView(ui.topBar("Battery", host::goHome).first)
+        addView(hero.view, ui.lp(top = 16))
+        hero.extra.addView(dashButton(ui, "Battery usage", R.drawable.ic_chart) { open(Intent.ACTION_POWER_USAGE_SUMMARY) }.apply {
+            contentDescription = "Android's battery usage"
+        }, ui.lp(top = 16))
+        val (stripRow, values) = figureStrip(ui, listOf("Temp", "Voltage", "Health", "Cycles"))
+        strip = values
+        hero.extra.addView(stripRow, ui.lp(top = 12))
 
-
-        addView(ui.heroCard(18) {
-            addView(ui.row {
-                addView(FrameLayout(context).apply {
-                    addView(View(context).apply { background = ui.circle(color(R.color.glass_strong)) },
-                        FrameLayout.LayoutParams(ui.dp(130), ui.dp(130), Gravity.CENTER))
-                    battery = BatteryView(context).apply {
-                        colors(color(R.color.surface), color(R.color.ink_soft), color(R.color.green_dot), color(R.color.good), Color.WHITE)
-                    }
-                    addView(battery, FrameLayout.LayoutParams(ui.dp(96), ui.dp(118), Gravity.CENTER))
-                }, ui.lp(w = ui.dp(136), h = ui.dp(140)))
-                addView(ui.column {
-                    level = ui.text(52f, color(R.color.ink), ui.regular) { text = "–"; letterSpacing = -0.03f }
-                    addView(level)
-                    status = ui.text(14f, color(R.color.ink), ui.medium) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-                    addView(status, ui.lp(top = 6))
-                }, ui.lp(w = 0, weight = 1f, start = 12))
-            })
-        }, ui.lp(top = 24))
-
-        condCard = ui.row {
-            setPadding(ui.dp(14), ui.dp(14), ui.dp(16), ui.dp(14))
-            condIcon = ui.badge(R.drawable.ic_leaf, color(R.color.good), Color.WHITE, 50)
-            addView(condIcon)
-            addView(ui.column {
-                condTitle = ui.text(20f, color(R.color.ink), ui.regular)
-                addView(condTitle)
-                condSub = ui.text(13f, color(R.color.ink_soft))
-                addView(condSub, ui.lp(top = 3))
-            }, ui.lp(w = 0, weight = 1f, start = 14))
-        }
-        addView(condCard, ui.lp(top = 12))
-
-        addView(ui.section("Details"), ui.lp(top = 26))
+        addView(ui.section("Details") {
+            addView(Guide.button(host, ui, "battery"), ui.lp(w = WRAP_CONTENT))
+        }, ui.lp(top = 26))
         details = ui.glassCard(16)
         addView(details, ui.lp(top = 12))
 
@@ -94,17 +70,15 @@ internal class BatteryScreen(host: MainActivity) : Screen(host) {
             // A real switch (BatterySaver.kt): needs WRITE_SECURE_SETTINGS or privileged access;
             // without either, the Saver screen opens and says what is missing.
             val rows = UiRows(host, ui)
-            saverSwitch = rows.switch(this, R.drawable.ic_leaf, "Battery Saver", "Limits background activity to save power") { on ->
+            saverSwitch = rows.switch(this, R.drawable.ic_leaf, "Battery Saver", "Limits background activity") { on ->
                 switchSaver(on)
             }.switch!!
-            rows.value(this, R.drawable.ic_moon, "Battery saver tools", "Deep sleep, charging alerts, app limits, what is awake") {
+            rows.value(this, R.drawable.ic_moon, "Saver tools", "Deep sleep, charging alerts, app limits") {
                 host.show("Saver")
             }
-            rows.value(this, R.drawable.ic_snow, "Freezer", "Stop apps that run without being used") { host.show("Freezer") }
+            rows.value(this, R.drawable.ic_snow, "Freezer", "Stop apps running unused") { host.show("Freezer") }
             darkState = settingRow(R.drawable.ic_moon, "Dark theme", "Saves power on OLED screens",
                 Settings.ACTION_DISPLAY_SETTINGS)
-            settingRow(R.drawable.ic_apps, "App battery use", "See which apps use the most",
-                Intent.ACTION_POWER_USAGE_SUMMARY)
         }, ui.lp(top = 12))
     }
 
@@ -147,31 +121,37 @@ internal class BatteryScreen(host: MainActivity) : Screen(host) {
 
     private fun show(sticky: Intent?) {
         val b = Phone.battery(host, sticky)
-        battery.level = b.level / 100f
-        battery.charging = b.charging
-        level.text = ui.percent(b.level)
-        status.text = when {
-            b.charging && b.level >= 100 -> "Fully charged" + (b.plugged?.let { " · $it" } ?: "")
+        val full = b.charging && b.level >= 100
+        glyph.level = b.level
+        glyph.charging = b.charging && !full
+        glyph.contentDescription = "Battery ${b.level}%" + if (b.charging) ", charging" else ""
+        hero.title.text = "${b.level}%"
+        hero.sub.text = when {
+            full -> "Fully charged" + (b.plugged?.let { " · $it" } ?: "")
             b.charging -> "Charging" + (b.plugged?.let { " via $it" } ?: "") +
                 (b.fullInMs?.let { " · full in ${duration(it)}" } ?: "")
             else -> "On battery"
         }
-
-        val good = b.healthy && !b.hot
-        condCard.background = ui.rounded(color(if (good) R.color.glass_strong else R.color.peach), 24)
-        condIcon.background = Scallop(color(if (good) R.color.good else R.color.peach_dot))
-        condIcon.setImageDrawable(ui.icon(if (good) R.drawable.ic_leaf else R.drawable.ic_warning, Color.WHITE))
-        condTitle.text = when {
-            b.hot -> "Running hot"
-            b.healthy -> "Good"
-            else -> b.healthText
+        val temp = b.tempC?.let { " · %.1f °C".format(it) } ?: ""
+        strip[0].text = b.tempC?.let { "%.1f °C".format(it) } ?: "–"
+        strip[1].text = b.voltageMv?.takeIf { it > 0 }?.let { "%.2f V".format(it / 1000f) } ?: "–"
+        strip[2].text = if (b.health == BatteryManager.BATTERY_HEALTH_UNKNOWN) "–" else b.healthText
+        strip[3].text = b.cycles?.toString() ?: "–"
+        hero.detail(when {
+            b.hot -> "Running hot$temp. Let it cool down."
+            b.health == BatteryManager.BATTERY_HEALTH_UNKNOWN -> "Health not reported$temp"
+            b.healthy -> "Health: good$temp"
+            else -> "Health: ${b.healthText.lowercase()}$temp. Have it checked."
+        })
+        val (label, dot) = when {
+            b.hot -> "Hot" to R.color.danger
+            !b.healthy -> b.healthText to R.color.danger
+            full -> "Full" to R.color.good
+            b.charging -> "Charging" to R.color.good
+            b.level <= 15 -> "Low" to R.color.peach_dot
+            else -> "On battery" to R.color.good
         }
-        condSub.text = when {
-            b.hot -> "Let the phone cool down; avoid charging in the sun or while gaming."
-            b.health == android.os.BatteryManager.BATTERY_HEALTH_UNKNOWN -> "This phone doesn't report battery health."
-            b.healthy -> "Battery is in good condition"
-            else -> "Android reports a battery problem. Consider having it checked."
-        }
+        hero.status(label, dot)
 
         details.removeAllViews()
         // What a full charge holds now against when new. "About" when it is worked out from the

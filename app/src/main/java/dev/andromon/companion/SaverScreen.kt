@@ -3,11 +3,9 @@
 
 package dev.andromon.companion
 
-import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
@@ -26,6 +24,8 @@ import android.widget.TextView
  * are awake right now, and per-app limits (App Standby bucket, background restriction). Opened
  * from the Battery screen. Every part says what it needs and is greyed out, with the reason, when
  * that isn't there. Figures the phone doesn't report are shown as "Not reported", never guessed.
+ * The explanations are in Settings › User guide › Battery Saver and Deep sleep, and › Awake apps
+ * and app limits (Guide.kt).
  */
 internal class SaverScreen(host: MainActivity) : Screen(host) {
 
@@ -49,9 +49,13 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
     private var loading = false
     private var busy = false
 
-    private lateinit var saverBig: TextView
-    private lateinit var saverSub: TextView
-    private lateinit var saverBtn: TextView
+    /** The big leaf button: switches Battery Saver (filled while it's on). */
+    private val leaf by lazy { HeroVisuals.PowerButton(ui, R.drawable.ic_leaf) }
+    private val hero by lazy { StatusHero(ui, visual = leaf.view, layout = StatusHero.Layout.SIDE, surface = StatusHero.Surface.HERO, visualDp = 92).also { softCard(ui, it) } }
+    /** The card's main button: switches Battery Saver, or sets up access. */
+    private lateinit var saverButton: TextView
+    /** Battery Saver as last shown, so [live] notices when it changes elsewhere. */
+    private var shownOn: Boolean? = null
     private lateinit var autoRow: UiRows.Row
     private lateinit var dozeRow: UiRows.Row
     private lateinit var dozeOffRow: UiRows.Row
@@ -66,23 +70,20 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
     private lateinit var awakeList: LinearLayout
     private lateinit var limitsNote: TextView
     private lateinit var limitsList: LinearLayout
-    private lateinit var setupPill: TextView
+    private lateinit var setup: View
 
+    // Laid out like Memory: the soft lime card (the leaf, the dark button), then the parts.
     override fun build(): View = ui.column {
         addView(ui.topBar("Saver", { host.show("Battery") }, R.drawable.ic_snow, "Freezer") { host.show("Freezer") }.first)
+        addView(hero.view, ui.lp(top = 16))
+        saverButton = dashButton(ui, "Turn on Battery Saver", R.drawable.ic_leaf) {}
+        hero.extra.addView(saverButton, ui.lp(top = 16))
 
-        addView(ui.heroCard(18) {
-            addView(ui.row {
-                addView(ui.chipIcon(R.drawable.ic_leaf))
-                addView(ui.text(15f, color(R.color.ink), ui.medium) { text = "Battery Saver" }, ui.lp(w = WRAP_CONTENT, start = 10))
-            })
-            saverBig = ui.text(50f, color(R.color.ink), ui.regular) { text = "–"; letterSpacing = -0.03f }
-            addView(saverBig, ui.lp(top = 12))
-            saverSub = ui.text(14f, color(R.color.ink), ui.medium) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-            addView(saverSub, ui.lp(top = 4))
-            saverBtn = ui.action("Turn on", R.drawable.ic_leaf) { toggleSaver() }
-            addView(saverBtn, ui.lp(top = 16))
-        }, ui.lp(top = 24))
+        // Without full access: one line to set it up (Deep sleep and the app lists need it).
+        val (box, label) = ui.insight(R.drawable.ic_key, color(R.color.peach)) { host.showSettings("privileged") }
+        label.text = "Deep sleep and app lists need full access. Tap to set up."
+        setup = box
+        addView(setup, ui.lp(top = 12))
 
         addView(ui.glassCard(6) {
             autoRow = rows.value(this, R.drawable.ic_battery, "Turn on automatically", "") {
@@ -95,10 +96,10 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
                 }
             }
         }, ui.lp(top = 12))
-        setupPill = ui.pill("Set up privileged access", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_key) { host.showSettings("privileged") }
-        addView(setupPill, ui.lp(w = WRAP_CONTENT, top = 12))
 
-        addView(ui.section("Deep sleep"), ui.lp(top = 26))
+        addView(ui.section("Deep sleep") {
+            addView(Guide.button(host, ui, "saver"), ui.lp(w = WRAP_CONTENT))
+        }, ui.lp(top = 26))
         addView(ui.glassCard(6) {
             dozeRow = rows.value(this, R.drawable.ic_moon, "Deep sleep now", "") { dozeNow() }
             dozeOffRow = rows.switch(this, R.drawable.ic_power, "When the screen turns off", "") { on ->
@@ -120,30 +121,31 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
         addView(chargeNote, ui.lp(top = 8))
         addView(ui.glassCard(6) {
             limitRow = rows.value(this, R.drawable.ic_battery, "Charge limit reminder",
-                "A notification when charging reaches this level. The app can't stop the charging itself.") {
+                "Notifies at this level; can't stop charging") {
                 rows.pick("Remind me when charging reaches", BatterySaver.LIMIT_CHOICES, BatterySaver.chargeLimit(host),
                     { if (it == 0) "Off" else "$it%" }) { BatterySaver.setChargeLimit(host, it); alertsChanged(it > 0) }
             }
-            fullRow = rows.switch(this, R.drawable.ic_check_circle, "Fully charged alert", "A notification at 100%") { on ->
+            fullRow = rows.switch(this, R.drawable.ic_check_circle, "Fully charged alert", "Notifies at 100%") { on ->
                 BatterySaver.setFullAlert(host, on); alertsChanged(on)
             }
             heatRow = rows.switch(this, R.drawable.ic_thermo, "Overheating alert",
-                "A notification when the battery reaches ${BatterySaver.HOT_C.toInt()} °C, at most every 30 minutes") { on ->
+                "Notifies at ${BatterySaver.HOT_C.toInt()} °C, at most every 30 min") { on ->
                 BatterySaver.setHeatAlert(host, on); alertsChanged(on)
             }
-            rows.note(this, "These need the “Battery watch” notification to be exact. If Android stops the watch, the level is " +
-                "still checked about every 15 minutes.")
         }, ui.lp(top = 12))
 
         addView(ui.section("Awake now") {
-            addView(ui.circleButton(R.drawable.ic_refresh, "Refresh", 36) { load() }, ui.lp(w = WRAP_CONTENT))
+            addView(Guide.button(host, ui, "saver_apps"), ui.lp(w = WRAP_CONTENT))
+            addView(ui.circleButton(R.drawable.ic_refresh, "Refresh", 36) { load() }, ui.lp(w = WRAP_CONTENT, start = 8))
         }, ui.lp(top = 26))
         awakeNote = ui.text(13f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
         addView(awakeNote, ui.lp(top = 12))
         awakeList = ui.column {}
         addView(awakeList, ui.lp(top = 4))
 
-        addView(ui.section("App limits"), ui.lp(top = 26))
+        addView(ui.section("App limits") {
+            addView(Guide.button(host, ui, "saver_apps"), ui.lp(w = WRAP_CONTENT))
+        }, ui.lp(top = 26))
         limitsNote = ui.text(13f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
         addView(limitsNote, ui.lp(top = 12))
         limitsList = ui.column {}
@@ -180,17 +182,20 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
     private fun canSwitchSaver() = BatterySaver.canWriteSecure(host) || active != null
 
     private fun toggleSaver() {
+        if (busy) return
         val want = !BatterySaver.saverOn(host)
-        ui.setEnabled(saverBtn, false)
+        hero.say("")
         work({ BatterySaver.setSaver(host, want) }) { e ->
             when {
-                e != null -> rows.message("Battery Saver", "Couldn't switch it: ${e.message}")
-                BatterySaver.saverOn(host) != want -> rows.message("Battery Saver",
-                    if (want && Phone.battery(host).charging) "Android keeps Battery Saver off while the phone is charging. Unplug it and try again."
-                    else "This phone didn't follow the setting. Some makers use their own power saving mode: use Android's own switch.",
+                e != null -> hero.say("Couldn't switch it: ${e.message}")
+                BatterySaver.saverOn(host) == want -> {}
+                want && Phone.battery(host).charging -> hero.say("Android keeps it off while charging. Unplug and try again.")
+                else -> rows.message("Battery Saver",
+                    "This phone didn't follow the setting. Some makers use their own power saving mode: use Android's own switch.",
                     "Open Android's setting") { runCatching { host.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) } }
             }
         }
+        refresh() // shows "Switching…" until it's done
     }
 
     private fun dozeNow() {
@@ -201,11 +206,9 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
         if (lift) { go(); return }
         AlertDialog.Builder(host)
             .setTitle("Deep sleep now?")
-            .setMessage("The phone goes into Doze at once instead of after an hour or so of lying still: apps lose network " +
-                "access and can't wake the phone, even while the screen is still on.\n\nThe price: notifications, messages and " +
-                "syncing arrive late, in the short windows Android opens now and then, or when the phone wakes fully. Calls, " +
-                "SMS and alarms still come through.\n\nIt ends when you turn the screen on again (within a few seconds), " +
-                "or after ten minutes if the screen never goes off.")
+            .setMessage("Apps lose network access and can't wake the phone, even with the screen on. Notifications and " +
+                "syncing arrive late; calls, SMS and alarms still come through.\n\nEnds when you turn the screen on, " +
+                "or after ten minutes if it never goes off.")
             .setPositiveButton("Deep sleep") { _, _ -> go() }
             .setNegativeButton("Cancel", null)
             .show()
@@ -222,34 +225,51 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
     private fun refresh() {
         val on = BatterySaver.saverOn(host)
         val can = canSwitchSaver()
-        saverBig.text = if (on) "On" else "Off"
-        ui.setLabel(saverBtn, if (on) "Turn off" else "Turn on")
-        ui.setEnabled(saverBtn, can && !busy)
-        saverSub.text = when {
-            !can -> "Apps normally can't switch this. It needs the WRITE_SECURE_SETTINGS permission (Andromon grants it, or " +
-                "Settings › Privileged access › Finish setup), or Shizuku, the helper or root."
-            on -> "Android is limiting background activity, syncing and some visual effects"
-            Phone.battery(host).charging -> "Off. Android keeps it off while the phone is charging"
-            else -> "Limits background activity to make the charge last longer"
-        }
         val level = BatterySaver.autoLevel(host)
+        shownOn = on
+        hero.title.text = if (on) "Battery Saver on" else "Battery Saver off"
+        hero.sub.text = when {
+            !can -> "Needs permission to switch it"
+            on -> "Limiting background activity and syncing"
+            Phone.battery(host).charging -> "Android keeps it off while charging"
+            level != null && level > 0 -> "Turns on below $level%"
+            else -> "Limits background activity to save power"
+        }
+        val (label, dot) = when {
+            active != null -> "Full access" to R.color.good
+            can -> "Saver only" to R.color.peach_dot
+            else -> "No access" to R.color.danger
+        }
+        hero.status(label, dot)
+        // Without any access the button sets it up; otherwise it switches Battery Saver.
+        if (can) {
+            hero.hideAction()
+            leaf.set(on, !busy, if (on) "Turn Battery Saver off" else "Turn Battery Saver on") { toggleSaver() }
+            setDashButton(ui, saverButton, when { busy -> "Switching…"; on -> "Turn off Battery Saver"; else -> "Turn on Battery Saver" },
+                R.drawable.ic_leaf) { toggleSaver() }
+            ui.setEnabled(saverButton, !busy)
+        } else {
+            hero.hideAction()
+            leaf.set(false, true, "Set up access to switch Battery Saver") { host.showSettings("privileged") }
+            setDashButton(ui, saverButton, "Set up access", R.drawable.ic_key) { host.showSettings("privileged") }
+            ui.setEnabled(saverButton, true)
+        }
+        hero.detail("")
+        setup.visibility = if (active == null && can) View.VISIBLE else View.GONE
+
         autoRow.value?.text = when (level) { null -> "Not readable"; 0 -> "Never"; else -> "Below $level%" }
-        autoRow.available(can, ui, "Needs WRITE_SECURE_SETTINGS, or Shizuku, the helper or root",
-            "Android's own setting. Phones with their own power saving mode may ignore it.")
-        setupPill.visibility = if (active == null) View.VISIBLE else View.GONE
+        autoRow.available(can, ui, "Needs permission (Set up above)", "Android's own setting")
 
         val privileged = active != null
         val forced = BatterySaver.dozeForced(host)
         dozeRow.value?.text = if (forced) "Lift" else "Start"
-        dozeRow.available(privileged, ui, NEEDS,
-            if (forced) "Doze is forced right now. Tap to lift it; it also ends when the screen turns on."
-            else "Puts the phone into Doze at once. Ends when the screen turns on.")
+        dozeRow.available(privileged, ui, "Needs full access",
+            if (forced) "Forced now. Tap to lift it." else "Doze at once, until the screen turns on")
         dozeOffRow.switch?.isChecked = BatterySaver.dozeOnScreenOff(host)
-        dozeOffRow.available(privileged || BatterySaver.dozeOnScreenOff(host), ui, NEEDS,
-            "Doze starts each time the screen goes off (not while charging) and ends when it comes on")
-        dozeNote.text = (if (!privileged && BatterySaver.dozeOnScreenOff(host)) "Not working right now: $NEEDS. " else "") +
-            "The trade-off: in Doze, notifications and syncing are delayed until Android's next maintenance window or until " +
-            "you wake the phone. Calls, SMS and alarms still come through. The screen-off option keeps the “Battery watch” notification."
+        dozeOffRow.available(privileged || BatterySaver.dozeOnScreenOff(host), ui, "Needs full access",
+            "Doze each time the screen goes off")
+        dozeNote.text = if (!privileged && BatterySaver.dozeOnScreenOff(host)) "Not working right now: needs full access." else ""
+        dozeNote.visibility = if (dozeNote.text.isEmpty()) View.GONE else View.VISIBLE
 
         val limit = BatterySaver.chargeLimit(host)
         limitRow.value?.text = if (limit == 0) "Off" else "$limit%"
@@ -270,13 +290,11 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
         power.value.text = c.watts?.let { ui.withUnit("%.1f".format(it), "W") } ?: "Not reported"
         power.value.textSize = if (c.watts == null) 16f else 24f
         chargeNote.text = when {
-            ma == null -> "This phone doesn't report the battery current to apps, so charging speed can't be shown."
-            b.charging -> "Estimate: current into the battery × battery voltage" +
-                (b.voltageMv?.let { " (%.2f V)".format(it / 1000f) } ?: "") + ". The charger delivers a little more; the rest runs the phone."
-            else -> "Estimate: current out of the battery × battery voltage. Plug in a charger to see the charging speed."
+            ma == null -> "This phone doesn't report the battery current."
+            b.charging -> "Estimate at the battery" + (b.voltageMv?.let { ", %.2f V".format(it / 1000f) } ?: "")
+            else -> "Estimate. Plug in to see the charging speed."
         }
-        val on = BatterySaver.saverOn(host)
-        if ((saverBig.text == "On") != on && !busy) refresh()
+        if (shownOn != BatterySaver.saverOn(host) && !busy) refresh()
     }
 
     // ---------- lists ----------
@@ -325,7 +343,7 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
         }) { r ->
             loading = false
             val d = r.getOrNull()
-            if (d == null) { awakeNote.text = "Couldn't load: ${r.exceptionOrNull()?.message}"; return@background }
+            if (d == null) { setAwakeNote("Couldn't load: ${r.exceptionOrNull()?.message}"); return@background }
             active = d.active
             refresh()
             showAwake(d)
@@ -347,13 +365,12 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
 
     private fun showAwake(d: Loaded) {
         awakeList.removeAllViews()
-        awakeNote.text = when {
-            d.active == null -> "Which apps hold wakelocks or run in the background can't be seen by an app. $NEEDS. ${Privileged.HOW_TO}"
+        setAwakeNote(when {
+            d.active == null -> "Needs full access."
             d.awakeError != null -> "Couldn't read it: ${d.awakeError}"
-            d.awake.isEmpty() -> "No downloaded app is holding a wakelock or running in the background right now."
-            else -> "Apps that keep the phone awake (wakelocks) come first, then apps running in the background. " +
-                "Stop is a force stop: the app stays stopped until you open it."
-        }
+            d.awake.isEmpty() -> "Nothing is keeping the phone awake right now."
+            else -> ""
+        })
         for (a in d.awake.take(MAX_AWAKE_ROWS)) awakeList.addView(appRow(a.icon, a.label, a.what, {
             if (a.keep) addView(ui.text(12f, color(R.color.ink_soft)) { text = "Needed" }, ui.lp(w = WRAP_CONTENT, start = 8))
             else addView(ui.pill("Stop", color(R.color.glass_strong), color(R.color.danger)) { stop(a) }.apply {
@@ -362,8 +379,13 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
         }) { awakeMenu(a) }, ui.lp(top = 8))
     }
 
+    private fun setAwakeNote(t: String) {
+        awakeNote.text = t
+        awakeNote.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+    }
+
     private fun stop(a: Awake) {
-        awakeNote.text = "Stopping ${a.label}…"
+        setAwakeNote("Stopping ${a.label}…")
         work({ Privileged.freeze(host, a.pkg) }) { e ->
             if (e != null) rows.message("Stop", "Couldn't stop ${a.label}: ${e.message}")
             load()
@@ -392,14 +414,11 @@ internal class SaverScreen(host: MainActivity) : Screen(host) {
 
     private fun showLimits(d: Loaded) {
         limitsList.removeAllViews()
-        limitsNote.text = buildString {
-            append(if (d.haveUse) "Biggest battery users since the last full charge first (Android's own estimate). "
-                else if (d.active != null) "Android reported no per-app battery figures, so apps are listed by name. "
-                else "Listed by name: per-app battery figures and standby buckets need privileged access. ")
-            append("The bucket is how much Android lets an app do in the background: Active, Working set, Frequent, Rare" +
-                (if (Build.VERSION.SDK_INT >= 31) ", Restricted" else "") + ". Android moves apps between buckets by itself as you use them. ")
-            if (d.active == null) append("Changing them: $NEEDS.")
-            else if (Build.VERSION.SDK_INT < 28) append("Buckets need Android 9 or later.")
+        limitsNote.text = when {
+            d.active == null -> "By name. Battery use and buckets need full access."
+            Build.VERSION.SDK_INT < 28 -> "By name. Buckets need Android 9 or later."
+            d.haveUse -> "Biggest battery users since the last full charge first."
+            else -> "By name: Android gave no battery figures."
         }
         for (l in d.limits) {
             val parts = ArrayList<String>()

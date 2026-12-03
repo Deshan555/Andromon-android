@@ -23,7 +23,6 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -47,13 +46,16 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
     private val rows by lazy { UiRows(host, ui) }
     private var apps: List<Freezer.App> = emptyList()
     private var active: Privileged.Active? = null
+    /** [active] has been looked up once: until then the card says "Loading", not "By hand". */
+    private var looked = false
     private var loading = false
     private var showSystem = false
 
-    private lateinit var count: TextView
-    private lateinit var countSub: TextView
-    private lateinit var method: TextView
-    private lateinit var freezeBtn: TextView
+    /** The apps "Freeze now" would stop, as their icons. */
+    private val stack by lazy { HeroVisuals.IconStack(ui, StatusHero.Surface.HERO) }
+    private val hero by lazy { StatusHero(ui, visual = stack.view, visualDp = 0).also { softCard(ui, it) } }
+    /** The card's main button: Freeze now. */
+    private lateinit var freezeButton: TextView
     private lateinit var methodRow: UiRows.Row
     private lateinit var a11yRow: UiRows.Row
     private lateinit var screenRow: UiRows.Row
@@ -69,48 +71,39 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
     private lateinit var listNote: TextView
     private lateinit var list: LinearLayout
 
+    // Laid out like Memory: the soft lime card (the apps to freeze, Freeze now), then the settings. What freezing does and how the
+    // automatic freezing works are in Settings › User guide (Guide.kt, topics "freezer" and "autofreeze").
     override fun build(): View = ui.column {
-        addView(ui.topBar("Freezer", host::goHome, R.drawable.ic_info, "What freezing does") { explain() }.first)
+        addView(ui.topBar("Freezer", host::goHome).first)
+        addView(hero.view, ui.lp(top = 16))
+        hero.status("Loading", R.color.peach_dot)
+        stack.set(emptyList(), 0, "Looking at the running apps…", R.drawable.ic_snow)
+        freezeButton = dashButton(ui, "Freeze now", R.drawable.ic_snow) { freezeNow(null) }
+        hero.extra.addView(freezeButton, ui.lp(top = 16))
+        ui.setEnabled(freezeButton, false)
+        ui.loading(hero.title, true)
 
-        addView(ui.heroCard(18) {
-            addView(ui.row {
-                addView(ui.chipIcon(R.drawable.ic_snow))
-                addView(ui.text(15f, color(R.color.ink), ui.medium) { text = "Apps to freeze" }, ui.lp(w = WRAP_CONTENT, start = 10))
-            })
-            count = ui.text(50f, color(R.color.ink), ui.regular) { text = "–"; letterSpacing = -0.03f }
-            addView(count, ui.lp(top = 12))
-            ui.loading(count, true)
-            countSub = ui.text(14f, color(R.color.ink), ui.medium) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-            addView(countSub, ui.lp(top = 4))
-            freezeBtn = ui.action("Freeze now", R.drawable.ic_snow) { freezeNow(null) }
-            addView(freezeBtn, ui.lp(top = 16))
-            method = ui.text(12f, color(R.color.ink)) { gravity = Gravity.CENTER }
-            addView(method, ui.lp(top = 10))
-        }, ui.lp(top = 24))
-
-        val (note, noteText) = ui.insight(R.drawable.ic_info, color(R.color.yellow)) { explain() }
-        noteText.text = "Frozen apps are stopped until you open them again. They show no notifications while frozen. " +
-            "Nothing is uninstalled or disabled."
-        addView(note, ui.lp(top = 12))
-
-        addView(ui.section("Method"), ui.lp(top = 26))
+        addView(ui.section("Method") {
+            addView(Guide.button(host, ui, "freezer"), ui.lp(w = WRAP_CONTENT))
+        }, ui.lp(top = 26))
         addView(ui.glassCard(6) {
             methodRow = rows.value(this, R.drawable.ic_key, "How apps are stopped", "") { host.showSettings("privileged") }
-            a11yRow = rows.switch(this, R.drawable.ic_accessibility, "Accessibility method",
-                "For phones without Shizuku, the helper or root: presses “Force stop” for you in Android's App info") { on -> toggleAccessibility(on) }
+            a11yRow = rows.switch(this, R.drawable.ic_accessibility, "Accessibility method", "") { on -> toggleAccessibility(on) }
         }, ui.lp(top = 12))
 
-        addView(ui.section("Automatic"), ui.lp(top = 26))
+        addView(ui.section("Automatic") {
+            addView(Guide.button(host, ui, "autofreeze"), ui.lp(w = WRAP_CONTENT))
+        }, ui.lp(top = 26))
         addView(ui.glassCard(6) {
-            screenRow = rows.switch(this, R.drawable.ic_power, "When the screen turns off", "") { on ->
+            screenRow = rows.switch(this, R.drawable.ic_power, "When the screen turns off", "Needs Shizuku, the helper or root") { on ->
                 Freezer.setOnScreenOff(host, on); optionsChanged()
             }
-            delayRow = rows.value(this, R.drawable.ic_timer, "Wait before freezing", "Turning the screen back on in time cancels it") {
+            delayRow = rows.value(this, R.drawable.ic_timer, "Wait before freezing", "Screen on in time cancels it") {
                 rows.pick("Freeze after the screen has been off for", Freezer.DELAY_CHOICES, Freezer.screenOffDelay(host), ::delayLabel) {
                     Freezer.setScreenOffDelay(host, it); optionsChanged()
                 }
             }
-            levelRow = rows.value(this, R.drawable.ic_battery, "When the battery drops below", "") {
+            levelRow = rows.value(this, R.drawable.ic_battery, "When the battery drops below", "Once per discharge") {
                 rows.pick("Freeze when the battery drops below", listOf(0) + Freezer.LEVEL_CHOICES, Freezer.batteryBelow(host),
                     { if (it == 0) "Off" else "$it%" }) { Freezer.setBatteryBelow(host, it); optionsChanged() }
             }
@@ -119,27 +112,25 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
 
         addView(ui.section("Rules"), ui.lp(top = 26))
         addView(ui.glassCard(6) {
-            daysRow = rows.value(this, R.drawable.ic_timer, "“When unused” means", "Apps not opened for this long are frozen when they run") {
+            daysRow = rows.value(this, R.drawable.ic_timer, "“When unused” means", "Not opened for this long") {
                 rows.pick("Freeze apps not used for", Freezer.DAY_CHOICES, Freezer.days(host), ::daysLabel) {
                     Freezer.setDays(host, it); refreshOptions(); load()
                 }
             }
-            fdroidRow = rows.switch(this, R.drawable.ic_apps, "Also freeze apps from F-Droid",
-                "Off: apps installed from F-Droid are left running, as they rarely misbehave in the background") { on ->
+            fdroidRow = rows.switch(this, R.drawable.ic_apps, "Also freeze F-Droid apps", "Off: they're left running") { on ->
                 Freezer.setFreezeFdroid(host, on); refreshOptions(); load()
             }
-            usageRow = rows.value(this, R.drawable.ic_lock, "Usage access is off",
-                "Without it the app can't tell which apps you haven't used, so “When unused” freezes nothing") {
+            usageRow = rows.value(this, R.drawable.ic_lock, "Usage access is off", "“When unused” freezes nothing without it. Tap to allow.") {
                 runCatching { host.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
             }
         }, ui.lp(top = 12))
 
         addView(ui.section("Shortcuts"), ui.lp(top = 26))
         addView(ui.glassCard(6) {
-            rows.value(this, R.drawable.ic_home, "Home-screen shortcut", "“Freeze now” as an icon on your home screen") { pinShortcut() }
+            rows.value(this, R.drawable.ic_home, "Home-screen shortcut", "“Freeze now” as an icon") { pinShortcut() }
             rows.value(this, R.drawable.ic_layers, "Quick-settings tile",
-                if (Build.VERSION.SDK_INT >= 33) "Adds “Freeze now” to the panel you pull down from the top"
-                else "Edit your quick-settings panel and drag “Freeze now” into it") { addTile() }
+                if (Build.VERSION.SDK_INT >= 33) "“Freeze now” in the pull-down panel"
+                else "Drag “Freeze now” into the pull-down panel") { addTile() }
         }, ui.lp(top = 12))
 
         addView(ui.section("Apps"), ui.lp(top = 26))
@@ -202,44 +193,45 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
         val a11yOn = a11y && Freezer.accessibilityOn(host)
         a11yRow.switch?.isChecked = a11y
         a11yRow.sub.text = when {
-            a11y && !a11yOn -> "Chosen, but “Andromon: freeze apps” is still off in Android's Accessibility settings. Tap to open them."
-            a11yOn -> "On. Used when there is no Shizuku, helper or root. Presses “Force stop” for you in Android's App info."
-            else -> "For phones without Shizuku, the helper or root: presses “Force stop” for you in Android's App info"
+            a11y && !a11yOn -> "Still off in Android's Accessibility settings. Tap to finish."
+            a11yOn -> "On. Taps “Force stop” for you in App info"
+            else -> "Taps “Force stop” for you, without Shizuku or root"
         }
         val how = active
-        methodRow.value?.text = when {
+        val label = when {
             how != null -> how.backend.label
             a11yOn -> "Accessibility"
             else -> "By hand"
         }
+        methodRow.value?.text = label
         methodRow.sub.text = when {
-            how != null -> "Stopped directly ${how.how()}. No screens open."
-            a11yOn -> "App info opens for each app and the accessibility service presses the buttons. Shizuku is faster: tap to set it up."
-            else -> "App info opens for each app and you press “Force stop” yourself. Tap to set up Shizuku, or turn on the accessibility method."
+            how != null -> "Stopped directly, no screens open"
+            a11yOn -> "Opens App info per app. Tap to set up Shizuku."
+            else -> "You tap “Force stop” in App info. Tap to set up Shizuku."
         }
-        method.text = when {
-            how != null -> "Method: ${how.backend.label}"
-            a11yOn -> "Method: accessibility service"
-            else -> "Method: by hand, one App info screen per app"
+        val (state, dot) = when {
+            how != null || a11yOn -> "Ready" to R.color.good
+            a11y -> "Setup needed" to R.color.danger
+            else -> "By hand" to R.color.peach_dot
         }
+        if (looked) hero.status(state, dot)
+        hero.sub.text = "Method: " + if (how == null && !a11yOn) "by hand, in App info" else label
 
-        screenRow.switch?.isChecked = Freezer.onScreenOff(host)
-        screenRow.sub.text = "Freezes what is pending once you stop using the phone. Needs Shizuku, the helper or root."
-        delayRow.value?.text = delayLabel(Freezer.screenOffDelay(host))
-        delayRow.view.visibility = if (Freezer.onScreenOff(host)) View.VISIBLE else View.GONE
+        val screenOff = Freezer.onScreenOff(host)
         val below = Freezer.batteryBelow(host)
+        screenRow.switch?.isChecked = screenOff
+        delayRow.value?.text = delayLabel(Freezer.screenOffDelay(host))
+        delayRow.view.visibility = if (screenOff) View.VISIBLE else View.GONE
         levelRow.value?.text = if (below == 0) "Off" else "$below%"
-        levelRow.sub.text = "Once per discharge. Without Shizuku, the helper or root you get a notification to tap instead."
+        val auto = listOfNotNull(if (screenOff) "screen off" else null, if (below > 0) "battery below $below%" else null)
+        hero.detail("Automatic: " + if (auto.isEmpty()) "off" else auto.joinToString(", "))
         val watching = PowerWatch.watching(host).isNotEmpty()
-        autoNote.text = buildString {
-            if (how == null && Freezer.onScreenOff(host))
-                append("Not working right now: freezing with the screen off needs Shizuku, the Andromon helper or root. ")
-            append("Android only tells running apps that the screen went off, so while one of these is on a small " +
-                "“Battery watch” notification stays. ")
-            if (watching && !PowerWatchService.running) append("The watch isn't running right now; it starts when you change an option here. ")
-            append("If Android stops the watch, it starts again when you open this app or restart the phone.")
-            PowerWatch.lastRun(host)?.let { append("\n\nLast automatic freeze: $it.") }
-        }
+        autoNote.text = listOfNotNull(
+            if (how == null && screenOff) "Not working now: screen-off freezing needs Shizuku, the helper or root." else null,
+            if (watching && !PowerWatchService.running) "The battery watch isn't running. Change an option to start it." else null,
+            PowerWatch.lastRun(host)?.let { "Last automatic freeze: $it." },
+        ).joinToString("\n")
+        autoNote.visibility = if (autoNote.text.isEmpty()) View.GONE else View.VISIBLE
 
         daysRow.value?.text = daysLabel(Freezer.days(host))
         fdroidRow.switch?.isChecked = Freezer.freezeFdroid(host)
@@ -257,12 +249,14 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
         background({ Privileged.active(host) to Freezer.load(host) }) { r ->
             loading = false
             val (how, loaded) = r.getOrNull() ?: run {
-                listNote.text = "Couldn't load the apps: ${r.exceptionOrNull()?.message}"
+                hero.say("Couldn't load the apps: ${r.exceptionOrNull()?.message}")
                 list.removeAllViews()
-                ui.loading(count, false)
+                ui.loading(hero.title, false)
                 return@background
             }
+            hero.say("")
             active = how
+            looked = true
             apps = loaded
             refreshOptions()
             render()
@@ -271,15 +265,17 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
 
     private fun render() {
         val pending = apps.count { it.pending }
-        ui.loading(count, false)
-        count.text = "$pending"
-        countSub.text = when {
-            apps.isEmpty() -> ""
-            pending == 0 -> "Nothing to freeze right now"
-            pending == 1 -> "1 app is running that you set to freeze or haven't used"
-            else -> "$pending apps are running that you set to freeze or haven't used"
+        ui.loading(hero.title, false)
+        hero.title.text = when (pending) {
+            0 -> "Nothing to freeze"
+            1 -> "1 app to freeze"
+            else -> "$pending apps to freeze"
         }
-        ui.setEnabled(freezeBtn, pending > 0)
+        ui.setEnabled(freezeButton, pending > 0)
+        ui.setLabel(freezeButton, if (pending > 1) "Freeze $pending apps" else "Freeze now")
+        val toFreeze = apps.filter { it.pending }
+        stack.set(toFreeze.map { it.icon }, toFreeze.size, "Nothing running in the background", R.drawable.ic_snow)
+        stack.view.contentDescription = if (toFreeze.isEmpty()) "No apps to freeze" else "Apps to freeze: " + toFreeze.take(6).joinToString(", ") { it.label }
 
         fun chip(tv: TextView, label: String, on: Boolean, system: Boolean) =
             if (on) ui.stylePill(tv, label, color(R.color.fab), color(R.color.on_fab)) { showSystem = system; render() }
@@ -304,8 +300,8 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
         listNote.text = when {
             shown.isEmpty() && apps.isNotEmpty() -> if (q.isNotEmpty()) "No app matches." else "No apps here."
             shown.size > MAX_ROWS -> "Showing the first $MAX_ROWS. Search to find others."
-            showSystem -> "System apps are protected: they start as “Never”. Android restarts many of them at once anyway."
-            else -> "Tap an app to choose when it is frozen, or to freeze it now."
+            showSystem -> "System apps start as “Never”."
+            else -> "Tap an app to set when it's frozen."
         }
     }
 
@@ -372,7 +368,7 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
     private fun setMode(app: Freezer.App, mode: Freezer.Mode?) {
         Freezer.setMode(host, app.pkg, mode)
         if (mode == Freezer.Mode.WHEN_INACTIVE && !Cleaner.hasUsageAccess(host))
-            rows.message("Usage access is off", "“When unused” needs usage access to know which apps you haven't opened. Until it is on, this app is not frozen.")
+            rows.message("Usage access is off", "“When unused” needs usage access. Until it's on, this app isn't frozen.")
         load()
     }
 
@@ -447,16 +443,4 @@ internal class FreezerScreen(host: MainActivity) : Screen(host) {
         }
         rows.message("Quick-settings tile", "Pull down the quick-settings panel, tap the pencil (Edit), and drag “Freeze now” into the panel.")
     }
-
-    private fun explain() = rows.message("What freezing does",
-        "Freezing an app is the same as “Force stop” in Android's App info.\n\n" +
-            "• The app stops completely and stays stopped until you open it, or until another app calls it.\n\n" +
-            "• While it is frozen it gets no notifications, doesn't sync and its alarms don't ring. Don't freeze apps you " +
-            "want to hear from, such as messengers or your alarm clock.\n\n" +
-            "• Nothing is uninstalled, disabled or deleted. Open the app and it works as before.\n\n" +
-            "• Starting a frozen app takes more power than waking a sleeping one. Freezing apps you open many times a day " +
-            "can cost battery instead of saving it; freeze the ones you rarely use.\n\n" +
-            "• Protected by default: system apps, your home screen, keyboard, phone and SMS apps, accessibility services, " +
-            "Shizuku and this app; and apps that are playing music, navigating or on screen right now. Tap an app to change that for it.\n\n" +
-            "The freeze modes, the “not used for a while” rule and the accessibility method come from SuperFreezZ (GPL-3.0-or-later).")
 }
