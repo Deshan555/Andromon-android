@@ -257,6 +257,58 @@ internal object WifiSend {
         }
     }
 
+    /**
+     * Installed apps, sent as their APK files: one .apk, or for an app Android installed in parts the
+     * base and each split (they install together, e.g. with Andromon's Install on the computer).
+     * Only apps' own files are read, which any app may do.
+     */
+    fun addApps(ctx: Context, packages: List<String>, after: () -> Unit = {}) {
+        if (job != null) { message = "Wait for the running transfer to finish, then add more."; changed(); return }
+        val app = ctx.applicationContext
+        val known = queue.mapNotNull { it.uri }.toHashSet()
+        adding = true
+        changed()
+        thread(name = "wifi-send-apps", isDaemon = true) {
+            val pm = app.packageManager
+            val items = ArrayList<Item>()
+            var unreadable = 0
+            for (pkg in packages) {
+                val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+                if (info == null) { unreadable++; continue }
+                val label = pm.getApplicationLabel(info).toString().replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { pkg }
+                val parts = listOf(info.sourceDir) + (info.splitSourceDirs?.toList() ?: emptyList())
+                for ((i, path) in parts.withIndex()) {
+                    val f = java.io.File(path)
+                    val uri = Uri.fromFile(f)
+                    if (uri in known) continue
+                    val name = when { parts.size == 1 -> "$label.apk"; i == 0 -> "$label-base.apk"; else -> "$label-${f.nameWithoutExtension}.apk" }
+                    val afd = runCatching {
+                        AssetFileDescriptor(android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY), 0, f.length())
+                    }.getOrNull()
+                    if (afd == null) { unreadable++; continue }
+                    items += Item(name, f.length(), "application/vnd.android.package-archive", uri, null, afd)
+                }
+            }
+            post {
+                adding = false
+                if (job != null) {
+                    items.forEach { it.close() }
+                    message = "Wait for the running transfer to finish, then add more."
+                } else {
+                    val room = (MAX_ITEMS - queue.size).coerceAtLeast(0)
+                    items.drop(room).forEach { it.close() }
+                    queue += items.take(room)
+                    message = listOfNotNull(
+                        if (unreadable > 0) "$unreadable ${if (unreadable == 1) "app" else "apps"} couldn't be read and ${if (unreadable == 1) "was" else "were"} left out." else null,
+                        if (items.size > room) "Only $MAX_ITEMS items fit in one transfer; ${items.size - room} were left out." else null,
+                    ).joinToString(" ").ifEmpty { null }
+                    if (items.isNotEmpty()) done = null
+                }
+                after()
+            }
+        }
+    }
+
     /** Shared text or a link: sent as a small text file, the way the protocol carries messages. */
     fun addText(text: String) {
         val clean = text.trim().take(MAX_TEXT)

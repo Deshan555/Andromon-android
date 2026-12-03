@@ -23,16 +23,22 @@ import android.widget.TextView
  * The Send side of the transfer screen (shown by [TransferScreen] under its "Receive | Send"
  * switch, and opened by the share target): the queue of things to send, the devices found on
  * the Wi‑Fi, and the running transfer. The work happens in [WifiSend] and [SendService].
+ *
+ * Top to bottom: What to send (Files, Photos, Videos, Apps, then the picked items), Where to send
+ * it (the devices found), and the lime Send button docked above the bottom bar. While a transfer
+ * runs, the transfer card ([TransferProgressCard]) takes their place.
  */
 internal class SendPanel(private val host: MainActivity) {
     private val ui: Ui get() = host.ui
     private fun color(id: Int) = ui.color(id)
 
-    private lateinit var progCard: LinearLayout
-    private lateinit var progTitle: TextView
-    private lateinit var progBig: TextView
-    private lateinit var progMeter: Meter
-    private lateinit var progText: TextView
+    private lateinit var progress: TransferProgressCard
+    private lateinit var whatCard: View
+    private lateinit var queueCard: LinearLayout
+    private lateinit var whereCard: View
+    private lateinit var footer: View
+    /** Small pictures of the picked photos and videos, by item id (null while one loads or there is none). */
+    private val thumbs = HashMap<String, android.graphics.Bitmap?>()
 
     private lateinit var pinCard: LinearLayout
     private lateinit var pinTitle: TextView
@@ -44,7 +50,6 @@ internal class SendPanel(private val host: MainActivity) {
 
     private lateinit var queueCount: TextView
     private lateinit var queueList: LinearLayout
-    private lateinit var queueEmpty: TextView
     private lateinit var queueButtons: View
     private lateinit var clearPill: TextView
     private var queueShown = ""
@@ -72,27 +77,42 @@ internal class SendPanel(private val host: MainActivity) {
     val view: View by lazy { build() }
 
     private fun build(): View = ui.column {
-        addView(progressCard(), ui.lp(top = 12))
+        progress = TransferProgressCard(host, LinkScene.Flow.TO_COMPUTER) { WifiSend.cancel() }
+        addView(progress.view, ui.lp(top = 14))
         addView(pinCard(), ui.lp(top = 12))
         addView(doneCard(), ui.lp(top = 12))
-        addView(queueCard(), ui.lp(top = 12))
-        addView(deviceCard(), ui.lp(top = 12))
-        sendButton = ui.action("Send", R.drawable.ic_up) { send() }
+        whatCard = whatCard()
+        addView(whatCard, ui.lp(top = 14))
+        queueCard = ui.column {
+            background = ui.rounded(color(R.color.glass), 22)
+            setPadding(ui.dp(14), ui.dp(4), ui.dp(10), ui.dp(4))
+            queueList = ui.column()
+            addView(queueList)
+        }
+        addView(queueCard, ui.lp(top = 10))
+        whereCard = deviceCard()
+        addView(whereCard, ui.lp(top = 12))
+        // The main button, docked above the bottom bar: the lime of the app, like the chosen side.
+        sendButton = ui.pill("Send", color(R.color.hero), color(R.color.ink), R.drawable.ic_up) { send() }.apply {
+            textSize = 16f; minHeight = ui.dp(56)
+        }
         messageText = ui.text(14f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
         PrivacyBlur.ifFound(messageText)
         addView(messageText, ui.lp(top = 12))
         // How sending works, and the privacy notes: Settings › User guide (Guide.kt).
-        addView(ui.row {
+        footer = ui.row {
             gravity = Gravity.CENTER_VERTICAL
             addView(ui.text(13f, color(R.color.ink_soft)) { text = "Encrypted · nothing goes until both sides agree" }, ui.lp(w = 0, weight = 1f))
             addView(Guide.button(host, ui, "send"), ui.lp(w = WRAP_CONTENT, start = 8))
-        }, ui.lp(top = 12))
+        }
+        addView(footer, ui.lp(top = 12))
     }
 
     // ---------- lifecycle (driven by TransferScreen) ----------
 
     fun onShow() {
         if (!shown) { shown = true; WifiSend.listen(listener) }
+        progress.scene.animating = progress.view.visibility == View.VISIBLE
         // Back from Scan code (QrScanActivity) with a code: look for the device it names.
         QrScanActivity.scanned?.let { QrScanActivity.scanned = null; WifiSend.addFromCode(host, it) }
         val stale = System.currentTimeMillis() - WifiSend.lastScan > 20_000
@@ -102,6 +122,7 @@ internal class SendPanel(private val host: MainActivity) {
 
     fun onHide() {
         if (shown) { shown = false; WifiSend.unlisten(listener) }
+        progress.scene.animating = false
     }
 
     fun onPermissionsResult() {
@@ -111,26 +132,6 @@ internal class SendPanel(private val host: MainActivity) {
     }
 
     // ---------- sections ----------
-
-    private fun progressCard() = ui.glassCard(18) {
-        progCard = this
-        addView(ui.row {
-            progTitle = ui.text(16f, color(R.color.ink_soft)) { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-            addView(progTitle, ui.lp(w = 0, weight = 1f))
-            addView(ui.pill("Cancel", color(R.color.surface), color(R.color.ink)) { WifiSend.cancel() }.apply {
-                textSize = 14f; minHeight = ui.dp(34)
-            }, ui.lp(w = WRAP_CONTENT, start = 10))
-        })
-        progBig = ui.text(48f, color(R.color.ink), ui.light) { letterSpacing = -0.03f }
-        addView(progBig, ui.lp(top = 6))
-        progMeter = Meter(context).apply { colors(color(R.color.chip), color(R.color.green_dot)) }
-        addView(progMeter, ui.lp(h = ui.dp(10), top = 12))
-        progText = ui.text(14f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(progText, ui.lp(top = 10))
-        // The receiving device's name (Pii.addKnown in refresh()).
-        PrivacyBlur.ifFound(progTitle)
-        PrivacyBlur.ifFound(progText)
-    }
 
     private fun pinCard() = ui.card(color(R.color.good_bg), 18) {
         pinCard = this
@@ -164,49 +165,70 @@ internal class SendPanel(private val host: MainActivity) {
         PrivacyBlur.ifFound(doneText)
     }
 
-    private fun queueCard() = ui.glassCard(16) {
-        val (head, sub) = ui.cardHeader(R.drawable.ic_up, "What to send") {
+    /** A header (icon tile, title, how much is picked, Clear) and four tiles to pick from. */
+    private fun whatCard() = ui.column {
+        background = ui.rounded(color(R.color.glass), 22)
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        addView(ui.row {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ui.iconTile(R.drawable.ic_folder, color(R.color.ink), color(R.color.peach), 44, 22), ui.lp(w = ui.dp(44), h = ui.dp(44)))
+            addView(ui.column {
+                addView(ui.text(16f, color(R.color.ink), ui.medium) { text = "What to send" })
+                queueCount = ui.text(13f, color(R.color.ink_soft)) { maxLines = 1 }
+                addView(queueCount, ui.lp(top = 2))
+            }, ui.lp(w = 0, weight = 1f, start = 14))
             clearPill = ui.smallPill("Clear") { WifiSend.clearQueue() }
             addView(clearPill, ui.lp(w = WRAP_CONTENT, start = 8))
-        }
-        queueCount = sub
-        addView(head)
-        queueEmpty = ui.text(14f, color(R.color.ink_soft)) {
-            setLineSpacing(ui.dp(2).toFloat(), 1f)
-            text = "Pick files or photos, or share them to Andromon from any app"
-        }
-        addView(queueEmpty, ui.lp(top = 12))
-        queueList = ui.column()
-        addView(queueList, ui.lp(top = 4))
+        })
         queueButtons = ui.row {
-            addView(ui.pill("Files", color(R.color.glass_strong), color(R.color.ink), R.drawable.ic_file) { pick(ShareActivity.ACTION_PICK_FILES) },
-                ui.lp(w = 0, weight = 1f))
-            addView(ui.pill("Photos", color(R.color.glass_strong), color(R.color.ink), R.drawable.ic_image) { pick(ShareActivity.ACTION_PICK_PHOTOS) },
-                ui.lp(w = 0, weight = 1f, start = 10))
+            listOf(
+                Triple(R.drawable.ic_file, "Files") { pick(ShareActivity.ACTION_PICK_FILES) },
+                Triple(R.drawable.ic_image, "Photos") { pick(ShareActivity.ACTION_PICK_PHOTOS) },
+                Triple(R.drawable.ic_video, "Videos") { pick(ShareActivity.ACTION_PICK_VIDEOS) },
+                Triple(R.drawable.ic_apps, "Apps") { pickApps() },
+            ).forEachIndexed { i, (icon, label, go) ->
+                addView(ui.column {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = ui.pressable(android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = ui.dp(18).toFloat(); setColor(color(R.color.surface)); setStroke(ui.dp(1f), color(R.color.line))
+                    })
+                    setPadding(ui.dp(4), ui.dp(14), ui.dp(4), ui.dp(12))
+                    addView(ui.iconView(icon, color(R.color.ink)), ui.lp(w = ui.dp(24), h = ui.dp(24)))
+                    addView(ui.text(13f, color(R.color.ink)) { text = label; gravity = Gravity.CENTER; maxLines = 1 }, ui.lp(w = WRAP_CONTENT, top = 8))
+                    contentDescription = "Add $label"
+                    setOnClickListener { go() }
+                }, ui.lp(w = 0, weight = 1f, start = if (i == 0) 0 else 8))
+            }
         }
         addView(queueButtons, ui.lp(top = 14))
     }
 
-    private fun deviceCard() = ui.glassCard(16) {
-        val (head, headSub) = ui.cardHeader(R.drawable.ic_desktop, "Where to send it") {
+    /** A header (icon tile, title, Refresh), the devices found, then Enter address and Scan code. */
+    private fun deviceCard() = ui.column {
+        background = ui.rounded(color(R.color.glass), 22)
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        addView(ui.row {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ui.iconTile(R.drawable.ic_desktop, color(R.color.ink), color(R.color.peach), 44, 22), ui.lp(w = ui.dp(44), h = ui.dp(44)))
+            addView(ui.column {
+                addView(ui.text(16f, color(R.color.ink), ui.medium) { text = "Where to send it" })
+                addView(ui.text(13f, color(R.color.ink_soft)) { text = "Devices on this Wi‑Fi" }, ui.lp(top = 2))
+            }, ui.lp(w = 0, weight = 1f, start = 14))
             refreshPill = ui.smallPill("Refresh", false, R.drawable.ic_refresh)
             addView(refreshPill, ui.lp(w = WRAP_CONTENT, start = 8))
-        }
-        headSub.text = "Devices on this Wi‑Fi"
-        headSub.maxLines = 2
-        addView(head)
+        })
         deviceEmpty = ui.text(14f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
         addView(deviceEmpty, ui.lp(top = 12))
         deviceList = ui.column()
         addView(deviceList, ui.lp(top = 4))
-        addressPill = ui.pill("Enter address", color(R.color.glass_strong), color(R.color.ink), R.drawable.ic_globe) {
+        addressPill = ui.pill("Enter address", color(R.color.surface), color(R.color.ink), R.drawable.ic_globe) {
             addressRow.visibility = View.VISIBLE
             // Only this pill gives way to the address field: hiding both left no way to Scan code.
             addressPill.visibility = View.GONE
             addressInput.requestFocus()
             host.getSystemService(InputMethodManager::class.java)?.showSoftInput(addressInput, 0)
         }
-        scanPill = ui.pill("Scan code", color(R.color.glass_strong), color(R.color.ink), R.drawable.ic_qr) {
+        scanPill = ui.pill("Scan code", color(R.color.surface), color(R.color.ink), R.drawable.ic_qr) {
             runCatching { host.startActivity(Intent(host, QrScanActivity::class.java)) }
         }
         // Side by side; one above the other when a large text size wouldn't fit both labels.
@@ -247,6 +269,56 @@ internal class SendPanel(private val host: MainActivity) {
     private fun pick(action: String) {
         if (WifiSend.active) return
         runCatching { host.startActivity(Intent(host, ShareActivity::class.java).setAction(action)) }
+    }
+
+    /** Apps on this phone (the ones downloaded), ticked in a list; their APK files join the queue. */
+    private fun pickApps() {
+        if (WifiSend.active) return
+        val pm = host.packageManager
+        kotlin.concurrent.thread(name = "send-apps-list", isDaemon = true) {
+            val apps = runCatching {
+                pm.getInstalledApplications(0)
+                    .filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 && it.packageName != host.packageName }
+                    .map { it.packageName to pm.getApplicationLabel(it).toString() }
+                    .sortedBy { it.second.lowercase() }
+            }.getOrDefault(emptyList())
+            host.runOnUiThread {
+                if (host.isDestroyed) return@runOnUiThread
+                if (apps.isEmpty()) { WifiSend.post { message = "No downloaded apps found on this phone." }; return@runOnUiThread }
+                val ticked = BooleanArray(apps.size)
+                android.app.AlertDialog.Builder(host)
+                    .setTitle("Send apps")
+                    .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), ticked) { _, i, on -> ticked[i] = on }
+                    .setPositiveButton("Add") { _, _ ->
+                        val picked = apps.filterIndexed { i, _ -> ticked[i] }.map { it.first }
+                        if (picked.isNotEmpty()) WifiSend.addApps(host, picked)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+    }
+
+    /** The picture of a picked photo or video, read small off the main thread (Android 10+); null meanwhile. */
+    private fun thumbOf(item: WifiSend.Item): android.graphics.Bitmap? {
+        val uri = item.uri ?: return null
+        if (Build.VERSION.SDK_INT < 29 || uri.scheme != "content" || !(item.mime.startsWith("image/") || item.mime.startsWith("video/"))) return null
+        if (item.id in thumbs) return thumbs[item.id]
+        thumbs[item.id] = null
+        kotlin.concurrent.thread(name = "send-thumb", isDaemon = true) {
+            val bmp = runCatching { host.contentResolver.loadThumbnail(uri, android.util.Size(120, 120), null) }.getOrNull() ?: return@thread
+            host.runOnUiThread { thumbs[item.id] = bmp; queueShown = ""; refresh() }
+        }
+        return null
+    }
+
+    private fun iconOf(item: WifiSend.Item) = when {
+        item.text != null -> R.drawable.ic_sms
+        item.mime.startsWith("image/") -> R.drawable.ic_image
+        item.mime.startsWith("video/") -> R.drawable.ic_video
+        item.mime.startsWith("audio/") -> R.drawable.ic_music
+        item.mime == "application/vnd.android.package-archive" -> R.drawable.ic_apk
+        else -> R.drawable.ic_file
     }
 
     private fun hideKeyboard(v: View) {
@@ -297,36 +369,52 @@ internal class SendPanel(private val host: MainActivity) {
         val dev = WifiSend.selectedDevice()
         Pii.addKnown(p?.to, WifiSend.done?.to, dev?.alias) // Blur personal data finds these names in the lines below
 
-        // Progress
+        // Progress: while a transfer runs, the transfer card takes the place of the rest.
         val showProg = p != null && p.stage != WifiSend.Stage.PIN
-        progCard.visibility = if (showProg) View.VISIBLE else View.GONE
+        if (showProg != (progress.view.visibility == View.VISIBLE)) progress.show(showProg && shown)
+        progress.view.visibility = if (showProg) View.VISIBLE else View.GONE
+        whatCard.visibility = if (active) View.GONE else View.VISIBLE
+        whereCard.visibility = if (active) View.GONE else View.VISIBLE
+        footer.visibility = if (active) View.GONE else View.VISIBLE
+        sendButton.visibility = if (active) View.GONE else View.VISIBLE
         if (p != null && showProg) {
             val items = if (p.fileCount == 1) "1 item" else "${p.fileCount} items"
+            progress.cancelLabel("Cancel")
+            progress.via.visibility = View.GONE
             when (p.stage) {
                 WifiSend.Stage.PREPARING -> {
-                    progTitle.text = "Getting ready to send to ${p.to}"
-                    progBig.text = "…"
-                    progMeter.fraction = 0f
-                    progText.text = "Reading $items"
+                    progress.title.text = "Getting ready…"
+                    progress.sub.text = "To ${p.to} · reading $items"
+                    progress.meter.fraction = 0f
+                    progress.line.text = ""
                 }
                 WifiSend.Stage.WAITING -> {
-                    progTitle.text = "Waiting for ${p.to}"
-                    progBig.text = "…"
-                    progMeter.fraction = 0f
-                    progText.text = "Accept the transfer on ${p.to} · $items · ${fmtSize(p.total)}"
+                    progress.title.text = "Waiting for ${p.to}"
+                    progress.sub.text = "$items · ${fmtSize(p.total)}"
+                    progress.meter.fraction = 0f
+                    progress.line.text = "Accept the transfer on ${p.to}"
                 }
                 else -> {
-                    progTitle.text = "Sending to ${p.to}"
                     val pct = if (p.total > 0) (p.sent * 100 / p.total).toInt().coerceIn(0, 100) else 100
-                    progBig.text = ui.withUnit("$pct", "%")
-                    progMeter.fraction = if (p.total > 0) (p.sent.toFloat() / p.total).coerceIn(0f, 1f) else 1f
-                    progText.text = listOfNotNull(
-                        "${p.filesDone} of ${p.fileCount} sent",
-                        "${fmtSize(p.sent)} of ${fmtSize(p.total)}",
-                        if (p.bytesPerSec > 0) "${fmtSize(p.bytesPerSec)}/s" else null,
-                    ).joinToString(" · ")
+                    progress.title.text = "Sending files…"
+                    progress.sub.text = "To ${p.to} · ${p.filesDone} of $items · ${fmtSize(p.total)}"
+                    progress.meter.fraction = if (p.total > 0) (p.sent.toFloat() / p.total).coerceIn(0f, 1f) else 1f
+                    progress.line.text = listOfNotNull("$pct%", "${fmtSize(p.sent)} of ${fmtSize(p.total)}",
+                        if (p.bytesPerSec > 0) "${fmtSize(p.bytesPerSec)}/s" else null).joinToString(" · ")
                 }
             }
+            progress.setFiles(WifiSend.queue.take(30).map { item ->
+                val state = when (item.state) {
+                    WifiSend.ItemState.QUEUED -> TransferProgressCard.FileState.WAITING
+                    WifiSend.ItemState.SENDING -> TransferProgressCard.FileState.ACTIVE
+                    WifiSend.ItemState.DONE -> TransferProgressCard.FileState.DONE
+                    else -> TransferProgressCard.FileState.FAILED
+                }
+                val part = if (item.size > 0) (item.sent.toFloat() / item.size).coerceIn(0f, 1f) else null
+                TransferProgressCard.File(item.id, iconOf(item), if (item.text != null) "Text" else item.name,
+                    if (state == TransferProgressCard.FileState.ACTIVE && part != null) "${fmtSize(item.size)} · ${(part * 100).toInt()}%" else describe(item),
+                    state, part, thumbs[item.id])
+            })
         }
 
         // PIN
@@ -366,19 +454,23 @@ internal class SendPanel(private val host: MainActivity) {
         queueCount.text = when {
             WifiSend.adding -> "Adding…"
             q.isEmpty() -> "Nothing picked yet"
-            else -> (if (q.size == 1) "1 item" else "${q.size} items") + " · ${fmtSize(known)}"
+            else -> (if (q.size == 1) "1 item selected" else "${q.size} items selected") + " · ${fmtSize(known)}"
         }
         val stamp = q.joinToString(",") { "${it.id}:${it.state.ordinal}" } + "|$active"
         if (stamp != queueShown) {
             queueShown = stamp
             queueList.removeAllViews()
             queueSubs.clear()
-            for (item in q.take(60)) queueList.addView(queueRow(item, active), ui.lp(top = 8))
+            q.take(60).forEachIndexed { i, item ->
+                if (i > 0) queueList.addView(View(host).apply { setBackgroundColor(color(R.color.line)) },
+                    LinearLayout.LayoutParams(-1, maxOf(1, ui.dp(0.5f))).apply { marginStart = ui.dp(54) })
+                queueList.addView(queueRow(item, active))
+            }
             if (q.size > 60) queueList.addView(ui.text(14f, color(R.color.ink_soft)) { text = "+ ${q.size - 60} more" },
                 ui.lp(top = 10, start = 56))
         }
         for ((item, sub) in queueSubs) sub.text = describe(item)
-        queueEmpty.visibility = if (q.isEmpty()) View.VISIBLE else View.GONE
+        queueCard.visibility = if (q.isEmpty() || active) View.GONE else View.VISIBLE
         clearPill.visibility = if (q.isEmpty() || active) View.GONE else View.VISIBLE
         queueButtons.visibility = if (active) View.GONE else View.VISIBLE
 
@@ -411,13 +503,13 @@ internal class SendPanel(private val host: MainActivity) {
         ui.setEnabled(scanPill, !WifiSend.probing)
 
         // Send button
-        val count = if (q.size == 1) "1 item" else "${q.size} items"
+        val count = (if (q.size == 1) "1 item" else "${q.size} items") + if (known > 0) " (${fmtSize(known)})" else ""
         ui.setLabel(sendButton, when {
             active -> "Sending…"
             q.isEmpty() -> "Send"
             dev == null -> "Send $count"
             PrivacyBlur.enabled(host) -> "Send $count" // a button isn't blurred: leave the name out
-            else -> "Send $count to ${dev.alias.take(24)}"
+            else -> "Send $count to ${dev.alias.take(20)}"
         })
         ui.setEnabled(sendButton, !active && q.isNotEmpty() && dev != null && !WifiSend.adding)
 
@@ -440,17 +532,11 @@ internal class SendPanel(private val host: MainActivity) {
     }
 
     private fun queueRow(item: WifiSend.Item, active: Boolean) = ui.row {
-        setPadding(ui.dp(4), ui.dp(4), 0, ui.dp(4))
-        val icon = when {
-            item.text != null -> R.drawable.ic_sms
-            item.mime.startsWith("image/") || item.mime.startsWith("video/") -> R.drawable.ic_image
-            item.mime.startsWith("audio/") -> R.drawable.ic_music
-            item.mime == "application/vnd.android.package-archive" -> R.drawable.ic_apk
-            else -> R.drawable.ic_file
-        }
-        addView(ui.roundIcon(40, color(R.color.glass_strong), icon, color(R.color.ink), 19))
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, ui.dp(10), 0, ui.dp(10))
+        addView(thumbTile(ui, iconOf(item), thumbOf(item), 42), ui.lp(w = ui.dp(42), h = ui.dp(42)))
         addView(ui.column {
-            addView(ui.text(15f, color(R.color.ink)) {
+            addView(ui.text(15f, color(R.color.ink), ui.medium) {
                 text = if (item.text != null) String(item.text, Charsets.UTF_8).take(80).replace('\n', ' ') else item.name
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE
                 if (item.text != null) PrivacyBlur.always(this) // the text itself, e.g. a copied message
@@ -459,39 +545,50 @@ internal class SendPanel(private val host: MainActivity) {
                 maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             }
             queueSubs += item to sub
-            addView(sub, ui.lp(top = 4))
+            addView(sub, ui.lp(top = 2))
         }, ui.lp(w = 0, weight = 1f, start = 12))
-        if (!active) addView(ui.circleButton(R.drawable.ic_trash, "Remove ${item.name}", 38, color(R.color.glass_strong)) { WifiSend.remove(item) },
-            ui.lp(w = ui.dp(38), h = ui.dp(38), start = 8))
+        if (!active) addView(ui.roundIcon(36, android.graphics.Color.TRANSPARENT, R.drawable.ic_close, color(R.color.ink_soft), 18).apply {
+            background = ui.pressable(ui.circle(android.graphics.Color.TRANSPARENT))
+            contentDescription = "Remove ${item.name}"
+            setOnClickListener { WifiSend.remove(item) }
+        }, ui.lp(w = ui.dp(36), h = ui.dp(36), start = 6))
     }
 
     private fun deviceRow(d: WifiSend.Device, chosen: Boolean, active: Boolean) = ui.row {
-        background = ui.pressable(ui.rounded(color(if (chosen) R.color.good_bg else R.color.glass_strong), 22))
-        setPadding(ui.dp(4), ui.dp(8), ui.dp(10), ui.dp(8))
+        gravity = Gravity.CENTER_VERTICAL
+        background = ui.pressable(ui.rounded(color(if (chosen) R.color.peach else R.color.surface), 20))
+        setPadding(ui.dp(10), ui.dp(10), ui.dp(12), ui.dp(10))
         val icon = when (d.type.lowercase()) {
             "mobile" -> R.drawable.ic_cell
             "web" -> R.drawable.ic_globe
             else -> R.drawable.ic_desktop
         }
-        addView(ui.roundIcon(40, color(R.color.surface), icon, color(R.color.ink), 19))
+        addView(ui.iconTile(icon, color(R.color.ink), color(R.color.glass_strong), 42, 22), ui.lp(w = ui.dp(42), h = ui.dp(42)))
         addView(ui.column {
             addView(ui.text(15f, color(R.color.ink), ui.medium) {
                 text = d.alias; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 PrivacyBlur.always(this)
             })
-            addView(ui.text(13f, color(R.color.ink_soft)) {
-                text = listOfNotNull(
-                    d.model.ifEmpty { null },
-                    when (d.type.lowercase()) { "mobile" -> "Phone"; "desktop" -> "Computer"; "web" -> "Browser"; "server" -> "Server"; "headless" -> "Server"; else -> null },
-                    if (d.port == WifiServer.PORT) d.ip else "${d.ip}:${d.port}",
-                    if (d.pinned) "ID ${d.fingerprint.take(8).uppercase()}" else if (!d.https) "not encrypted" else null,
-                ).joinToString(" · ")
-                maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-                PrivacyBlur.ifFound(this) // its IP address
-            }, ui.lp(top = 4))
+            // A green dot: found on this Wi‑Fi; then what it is and its address.
+            addView(ui.row {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(View(context).apply { background = ui.circle(color(R.color.green_dot)) }, ui.lp(w = ui.dp(7), h = ui.dp(7)))
+                addView(ui.text(12f, color(R.color.ink_soft)) {
+                    text = listOfNotNull(
+                        "On the same Wi‑Fi",
+                        when (d.type.lowercase()) { "mobile" -> "Phone"; "desktop" -> "Computer"; "web" -> "Browser"; "server" -> "Server"; "headless" -> "Server"; else -> null },
+                        if (d.port == WifiServer.PORT) d.ip else "${d.ip}:${d.port}",
+                        if (d.pinned) "ID ${d.fingerprint.take(8).uppercase()}" else if (!d.https) "not encrypted" else null,
+                    ).joinToString(" · ")
+                    maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                    PrivacyBlur.ifFound(this) // its IP address
+                }, ui.lp(w = 0, weight = 1f, start = 6))
+            }, ui.lp(top = 3))
         }, ui.lp(w = 0, weight = 1f, start = 12))
-        if (chosen) addView(ui.iconView(R.drawable.ic_check_circle, color(R.color.good)), ui.lp(w = ui.dp(22), h = ui.dp(22), start = 8))
+        addView(ui.iconView(if (chosen) R.drawable.ic_check_circle else R.drawable.ic_chevron_right, color(if (chosen) R.color.good else R.color.ink_soft)),
+            ui.lp(w = ui.dp(22), h = ui.dp(22), start = 8))
         contentDescription = "Send to ${d.alias}"
         if (!active) setOnClickListener { WifiSend.select(d.key) }
     }
+
 }

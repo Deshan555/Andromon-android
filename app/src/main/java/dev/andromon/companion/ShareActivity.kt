@@ -31,6 +31,7 @@ class ShareActivity : Activity() {
     companion object {
         internal const val ACTION_PICK_FILES = "dev.andromon.companion.send.PICK_FILES"
         internal const val ACTION_PICK_PHOTOS = "dev.andromon.companion.send.PICK_PHOTOS"
+        internal const val ACTION_PICK_VIDEOS = "dev.andromon.companion.send.PICK_VIDEOS"
         internal const val ACTION_OPEN = "dev.andromon.companion.send.OPEN"
         private const val REQ_PICK = 41
     }
@@ -40,13 +41,14 @@ class ShareActivity : Activity() {
         val action = intent?.action
         if (savedInstanceState != null) {
             // Recreated while a picker is open: its result still arrives. Anything else is done.
-            if (action != ACTION_PICK_FILES && action != ACTION_PICK_PHOTOS) close()
+            if (action != ACTION_PICK_FILES && action != ACTION_PICK_PHOTOS && action != ACTION_PICK_VIDEOS) close()
             return
         }
         when (action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> shared(intent)
-            ACTION_PICK_FILES -> pick(photos = false)
-            ACTION_PICK_PHOTOS -> pick(photos = true)
+            ACTION_PICK_FILES -> pick(null)
+            ACTION_PICK_PHOTOS -> pick("image")
+            ACTION_PICK_VIDEOS -> pick("video")
             else -> toApp(emptyList())
         }
     }
@@ -79,13 +81,14 @@ class ShareActivity : Activity() {
     private fun urisOf(clip: ClipData?): List<Uri> =
         if (clip == null) emptyList() else (0 until clip.itemCount).mapNotNull { clip.getItemAt(it)?.uri }
 
-    private fun pick(photos: Boolean) {
+    /** [media]: "image" (Photos), "video" (Videos), or null for any file. */
+    private fun pick(media: String?) {
         val documents = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            .apply { if (photos) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")) }
-        val first = if (photos && Build.VERSION.SDK_INT >= 33) {
+            .apply { if (media != null) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("$media/*")) }
+        val first = if (media != null && Build.VERSION.SDK_INT >= 33) {
             // Android's photo picker: needs no permission and shows only what the person picks.
-            Intent(MediaStore.ACTION_PICK_IMAGES)
+            Intent(MediaStore.ACTION_PICK_IMAGES).setType("$media/*")
                 .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(MediaStore.getPickImagesMaxLimit(), 100))
         } else documents
         try {
