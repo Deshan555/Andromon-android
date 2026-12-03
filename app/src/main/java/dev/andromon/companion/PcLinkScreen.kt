@@ -24,10 +24,12 @@ import java.text.NumberFormat
 
 /**
  * Where the app opens: the link to Andromon on the computer. The page follows the link's state:
- * - the status card says it once (linked to which computer, how and for how long; waiting; locked;
- *   off). Its big button only starts or unlocks the link; Stop is a small one;
- * - while no computer is linked, How to connect (USB, Wi‑Fi) comes right under it; once one is,
- *   it moves to the end as Other ways to connect;
+ * - a headline, then a picture of a laptop and this phone ([LinkScene]) that shows the link: blank
+ *   screens while off, pulses while waiting, dots flowing while linked, a lock while locked;
+ * - the status card says it in words (linked to which computer, how and for how long; waiting;
+ *   locked; off). Its big button only starts or unlocks the link; Stop is a small one;
+ * - while no computer is linked, Choose a connection method (Wi‑Fi, USB) comes right under it; once
+ *   one is, it moves to the end as Other ways to connect;
  * - then quick actions (send files or the clipboard, receive files, scan the computer's code),
  *   Activity (today's figures, the latest events, PC link stats) and what the computer can read.
  */
@@ -60,19 +62,20 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         "android.permission.POST_NOTIFICATIONS" to "Show the connection notification",
     )
 
+    private lateinit var headline: TextView
+    private lateinit var headSub: TextView
+    /** The laptop and phone picture under the headline. */
+    private lateinit var scene: LinkScene
     private lateinit var statusDot: View
-    private lateinit var statusText: TextView
     private lateinit var heroTitle: TextView
     private lateinit var heroSub: TextView
     private lateinit var heroDetail: TextView
-    /** Phone ⇄ computer animation in the card while a computer is linked. */
-    private lateinit var flow: LinkFlow
     /** The glow around the card while a computer is linked. */
     private lateinit var glow: GlowFrame
     /** The big button: Start while the link is off, Unlock while it is locked. */
     private lateinit var startStop: TextView
     /** The small button at the top while the link runs: Stop. */
-    private lateinit var stopPill: TextView
+    private lateinit var stopPill: View
     private lateinit var actionNote: TextView
     private lateinit var permSub: TextView
     private lateinit var permPill: TextView
@@ -88,6 +91,8 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     private lateinit var connectBottom: LinearLayout
     private lateinit var wifiSub: TextView
     private lateinit var wifiPill: TextView
+    /** The guide the Wi‑Fi row opens: Developer options first while they're off, then Wi‑Fi. */
+    private var wifiGuide = "wifi"
     private val numbers = NumberFormat.getIntegerInstance()
 
     private val handler = Handler(Looper.getMainLooper())
@@ -100,21 +105,30 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         clipToPadding = false // the card's glow reaches into the page margin
         // Short on purpose: the how-to steps are in Settings › User guide (Guide.kt).
         addView(ui.topBar("PC link", host::goHome).first)
+        headline = ui.text(26f, color(R.color.ink), ui.regular) { gravity = Gravity.CENTER; letterSpacing = -0.02f }
+        addView(headline, ui.lp(top = 18))
+        headSub = ui.text(14f, color(R.color.ink_soft)) {
+            gravity = Gravity.CENTER; setLineSpacing(ui.dp(2).toFloat(), 1f)
+            text = "Link this phone with Andromon on a Windows, Mac or Linux computer to move files, share the clipboard and more."
+        }
+        addView(headSub, ui.lp(top = 6))
+        scene = LinkScene(host, ui)
+        addView(scene, ui.lp(h = ui.dp(190), top = 18))
         val card = heroCard()
         val s = glow.spread
-        addView(card, ui.lp().apply { marginStart = -s; marginEnd = -s; topMargin = ui.dp(16) - s; bottomMargin = -s })
-        connectGroup = ui.column {
-            val head = ui.section("How to connect")
-            connectTitle = head.getChildAt(0) as TextView
-            addView(head)
-            addView(usbCard(), ui.lp(top = 12))
+        addView(card, ui.lp().apply { marginStart = -s; marginEnd = -s; topMargin = ui.dp(14) - s; bottomMargin = -s })
+        connectGroup = ui.glassCard(16) {
+            connectTitle = ui.text(17f, color(R.color.ink), ui.medium) { text = "Choose a connection method" }
+            addView(connectTitle, ui.lp(top = 2))
             wifiCard = wirelessCard()
+            // Wireless debugging only exists from Android 11 (API 30): older phones connect by USB only.
+            if (Build.VERSION.SDK_INT < 30) wifiCard.visibility = View.GONE
             addView(wifiCard, ui.lp(top = 12))
+            addView(usbCard(), ui.lp(top = 10))
         }
         connectTop = ui.column()
         addView(connectTop)
-        addView(ui.section("Quick actions"), ui.lp(top = 26))
-        addView(actionsCard(), ui.lp(top = 12))
+        addView(actionsCard(), ui.lp(top = 24))
         addView(ui.section("Activity") {
             allActivity = ui.smallPill("See all") { showAllActivity() }
             addView(allActivity, ui.lp(w = WRAP_CONTENT))
@@ -129,13 +143,14 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     override fun onShow() {
         CompanionService.stateListener = ::refresh
         LinkStats.listen(onStats)
+        scene.animating = true
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, 20_000)
         refresh()
     }
 
     override fun onHide() {
-        flow.stop()
+        scene.animating = false
         glow.stop()
         CompanionService.stateListener = null
         LinkStats.unlisten(onStats)
@@ -147,44 +162,43 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     // ---------- sections ----------
 
     /**
-     * The status card, kept short: the state and Stop on one line, the computer's name, one or two
-     * small lines on how and since when, the flowing dots while linked, and Start or Unlock when
-     * needed. While a computer is linked it can glow ([GlowFrame], a setting, off by default).
+     * The status card, kept short and soft: a dot, the computer's name or the state, one or two small
+     * lines on how and since when, Stop at the right while the link runs, and Start or Unlock under it
+     * when needed. While a computer is linked it can glow ([GlowFrame], a setting, off by default).
      */
     private fun heroCard(): View {
-        val card = ui.heroCard(16) {
+        val card = ui.column {
+            background = ui.rounded(color(R.color.peach), 28)
+            setPadding(ui.dp(18), ui.dp(16), ui.dp(14), ui.dp(16))
             addView(ui.row {
-                val (row, dot, label) = ui.dotLabel()
-                statusDot = dot
-                statusText = label.apply { setTextColor(color(R.color.ink)); typeface = ui.medium; textSize = 13f }
-                (dot.layoutParams as LinearLayout.LayoutParams).apply { width = ui.dp(7); height = ui.dp(7) }
-                (label.layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(6)
-                row.background = ui.rounded(color(R.color.glass), 50)
-                row.setPadding(ui.dp(10), ui.dp(5), ui.dp(12), ui.dp(5))
-                addView(row, ui.lp(w = WRAP_CONTENT))
-                addView(ui.spacer(), ui.lp(w = 0, h = 1, weight = 1f))
-                stopPill = ui.pill("Stop", color(R.color.glass), color(R.color.ink), R.drawable.ic_power) { CompanionService.stopByUser(host) }.apply {
-                    textSize = 13f; minHeight = ui.dp(32); setPadding(ui.dp(12), 0, ui.dp(14), 0)
+                gravity = Gravity.TOP
+                statusDot = View(context)
+                addView(statusDot, ui.lp(w = ui.dp(10), h = ui.dp(10), top = 9)) // beside the title's first line
+                addView(ui.column {
+                    heroTitle = ui.text(18f, color(R.color.ink), ui.medium) {
+                        letterSpacing = -0.01f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                    }
+                    addView(heroTitle)
+                    heroSub = ui.text(13f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(1).toFloat(), 1f) }
+                    addView(heroSub, ui.lp(top = 2))
+                    heroDetail = ui.text(12f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(1).toFloat(), 1f); alpha = 0.85f }
+                    addView(heroDetail, ui.lp(top = 2))
+                }, ui.lp(w = 0, weight = 1f, start = 14))
+                // Stop: a round icon button, in the middle of the card's right edge.
+                stopPill = ui.roundIcon(44, color(R.color.glass_strong), R.drawable.ic_power, color(R.color.ink), 20).apply {
+                    background = ui.pressable(ui.circle(color(R.color.glass_strong)))
                     contentDescription = "Stop the link"
+                    tooltipText = "Stop the link"
+                    setOnClickListener { CompanionService.stopByUser(host) }
                 }
                 stopPill.visibility = View.GONE
-                addView(stopPill, ui.lp(w = WRAP_CONTENT, start = 8))
+                addView(stopPill, ui.lp(w = ui.dp(44), h = ui.dp(44), start = 10).apply { gravity = Gravity.CENTER_VERTICAL })
             })
-            heroTitle = ui.text(24f, color(R.color.ink), ui.regular) {
-                letterSpacing = -0.02f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-            }
-            addView(heroTitle, ui.lp(top = 10))
-            heroSub = ui.text(13f, color(R.color.ink), ui.medium) { setLineSpacing(ui.dp(1).toFloat(), 1f) }
-            addView(heroSub, ui.lp(top = 2))
             // The computer's name (Pii.addKnown in refreshLink()); "Ready" and "Link is off" stay readable.
             PrivacyBlur.ifFound(heroTitle)
             PrivacyBlur.ifFound(heroSub)
-            heroDetail = ui.text(12f, color(R.color.ink)) { setLineSpacing(ui.dp(1).toFloat(), 1f); alpha = 0.8f }
-            addView(heroDetail, ui.lp(top = 2))
-            flow = LinkFlow(host, ui).apply { visibility = View.GONE }
-            addView(flow, ui.lp(top = 12))
             startStop = ui.pill("Start", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_power) { togglePcLink() }.apply {
-                minHeight = ui.dp(44)
+                minHeight = ui.dp(46)
             }
             addView(startStop, ui.lp(top = 14))
         }
@@ -192,11 +206,11 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         return glow
     }
 
-    /** Four things people come here to do, in one row of labelled icons. */
-    private fun actionsCard() = ui.glassCard(8) {
+    /** Four things people come here to do: round buttons with their names under them. */
+    private fun actionsCard() = ui.column {
         val actions = listOf(
             Triple(R.drawable.ic_up, "Send files") { sendFiles() },
-            Triple(R.drawable.ic_clipboard, "Send clipboard") { sendClipboard() },
+            Triple(R.drawable.ic_clipboard, "Share clipboard") { sendClipboard() },
             Triple(R.drawable.ic_down, "Receive files") { TransferScreen.requestMode(send = false); host.show("Transfer"); Unit },
             Triple(R.drawable.ic_qr, "Scan code") { scanCode() },
         )
@@ -205,7 +219,7 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
             actions.forEach { (icon, label, go) -> addView(actionCell(icon, label, go), ui.lp(w = 0, weight = 1f)) }
         })
         actionNote = ui.text(13f, color(R.color.ink_soft)) {
-            visibility = View.GONE; setLineSpacing(ui.dp(2).toFloat(), 1f)
+            visibility = View.GONE; setLineSpacing(ui.dp(2).toFloat(), 1f); gravity = Gravity.CENTER
             setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6))
         }
         PrivacyBlur.ifFound(actionNote) // "Sent the clipboard to <computer>."
@@ -215,8 +229,8 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     private fun actionCell(icon: Int, label: String, go: () -> Unit) = ui.column {
         gravity = Gravity.CENTER_HORIZONTAL
         background = ui.pressable(ui.rounded(android.graphics.Color.TRANSPARENT, 20))
-        setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10))
-        addView(ui.iconTile(icon, color(R.color.ink), color(R.color.glass_strong), 48, 22), ui.lp(w = ui.dp(48), h = ui.dp(48)))
+        setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(6))
+        addView(ui.roundIcon(56, color(R.color.glass_strong), icon, color(R.color.ink), 24), ui.lp(w = ui.dp(56), h = ui.dp(56)))
         addView(ui.text(13f, color(R.color.ink)) { text = label; gravity = Gravity.CENTER; maxLines = 2 }, ui.lp(top = 8))
         contentDescription = label
         setOnClickListener { go() }
@@ -245,25 +259,43 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         addView(permList, ui.lp(top = 8))
     }
 
-    /** USB: one line; the steps are in the guide. */
-    private fun usbCard() = ui.glassCard(16) {
-        val (head, sub) = ui.cardHeader(R.drawable.ic_usb, "USB cable") {
-            addView(Guide.button(host, ui, "usb"), ui.lp(w = WRAP_CONTENT, start = 8))
+    /** One way to connect: an icon tile, its name and one line, then a button or an arrow. Tapping it opens its guide. */
+    private fun methodRow(icon: Int, title: String, guide: String, end: View?): Pair<LinearLayout, TextView> {
+        val sub = ui.text(12f, color(R.color.ink_soft)) { maxLines = 2; setLineSpacing(ui.dp(2).toFloat(), 1f) }
+        val row = ui.row {
+            gravity = Gravity.CENTER_VERTICAL
+            background = ui.pressable(ui.rounded(color(R.color.surface), 22))
+            setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12))
+            addView(ui.iconTile(icon, color(R.color.ink), color(R.color.peach), 46, 22), ui.lp(w = ui.dp(46), h = ui.dp(46)))
+            addView(ui.column {
+                addView(ui.text(15f, color(R.color.ink), ui.medium) { text = title; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                addView(sub, ui.lp(top = 2))
+            }, ui.lp(w = 0, weight = 1f, start = 14))
+            if (end != null) addView(end, ui.lp(w = WRAP_CONTENT, start = 8))
+            addView(ui.iconView(R.drawable.ic_chevron_right, color(R.color.ink_soft)), ui.lp(w = ui.dp(20), h = ui.dp(20), start = 6))
+            contentDescription = "$title: guide"
+            setOnClickListener { Guide.open(host, if (guide == "wifi") wifiGuide else guide) }
         }
+        return row to sub
+    }
+
+    /** USB: one line; the steps are in the guide. */
+    private fun usbCard(): View {
+        val (row, sub) = methodRow(R.drawable.ic_plug, "Connect with USB cable", "usb", null)
         sub.text = "Plug in, then click Connect in Andromon"
-        addView(head)
+        return row
     }
 
     /**
      * Andromon can also connect without a cable through Android's Wireless debugging
-     * (Android 11+). This card shows how far along the phone is, and what to do next, also when
+     * (Android 11+). This row shows how far along the phone is, and what to do next, also when
      * Developer options are still off.
      */
-    private fun wirelessCard() = ui.glassCard(16) {
+    private fun wirelessCard(): View {
         wifiPill = ui.smallPill("")
-        val (head, sub) = ui.cardHeader(R.drawable.ic_wifi, "Wi‑Fi") { addView(wifiPill, ui.lp(w = WRAP_CONTENT, start = 8)) }
-        wifiSub = sub.apply { maxLines = 2; setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(head)
+        val (row, sub) = methodRow(R.drawable.ic_wifi, "Connect over Wi‑Fi", "wifi", wifiPill)
+        wifiSub = sub
+        return row
     }
 
     // ---------- quick actions ----------
@@ -350,7 +382,9 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         val hello = LinkStats.hello(host)
         if (hello != null) Pii.addKnown(hello.computer) // not the "Your computer" stand-in
         statusDot.background = ui.circle(color(when { locked -> R.color.ink; linked -> R.color.good; on -> R.color.green_dot; else -> R.color.ink_faint }))
-        statusText.text = when { locked -> "Locked"; linked -> "Linked"; on -> "Ready"; else -> "Off" }
+        statusDot.contentDescription = when { locked -> "Locked"; linked -> "Linked"; on -> "Ready"; else -> "Off" }
+        scene.state = when { locked -> LinkScene.State.LOCKED; linked -> LinkScene.State.LINKED; on -> LinkScene.State.WAITING; else -> LinkScene.State.OFF }
+        headline.text = when { locked -> "The link is locked"; linked -> "Linked to your computer"; else -> "Connect to your computer" }
         when {
             locked -> {
                 // Settings › PC link › Lock the PC link: nothing is read until the person unlocks.
@@ -385,8 +419,6 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         heroDetail.visibility = if (heroDetail.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         // Linked (and not locked): data moves between the phone and the computer until the link ends.
         val moving = linked && !locked
-        flow.visibility = if (moving) View.VISIBLE else View.GONE
-        if (moving) flow.start() else flow.stop()
         // Settings › Display › Glow around the PC link card; off by default.
         glow.glowing = moving && Prefs.linkGlow(host)
         glow.start()
@@ -401,9 +433,9 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         val target = if (linked) connectBottom else connectTop
         if (connectGroup.parent !== target) {
             (connectGroup.parent as? android.view.ViewGroup)?.removeView(connectGroup)
-            target.addView(connectGroup, ui.lp(top = 26))
+            target.addView(connectGroup, ui.lp(top = if (linked) 26 else 18))
         }
-        connectTitle.text = if (linked) "Other ways to connect" else "How to connect"
+        connectTitle.text = if (linked) "Other ways to connect" else "Choose a connection method"
 
         val today = LinkStats.days(host, 1).last()
         todayValues[0].text = if (today.linkedMs > 0) duration(today.linkedMs) else "–"
@@ -466,6 +498,7 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
     // ---------- Wi‑Fi ----------
 
     private fun refreshWireless() {
+        if (Build.VERSION.SDK_INT < 30) return // no Wireless debugging: the card is hidden
         val cr = host.contentResolver
         val devOn = Settings.Global.getInt(cr, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
         val wifiOn = Settings.Global.getInt(cr, ADB_WIFI, 0) == 1
@@ -474,23 +507,22 @@ internal class PcLinkScreen(host: MainActivity) : Screen(host) {
         wifiPill.visibility = View.VISIBLE
         val glass = color(R.color.glass_strong); val ink = color(R.color.ink)
         when {
-            Build.VERSION.SDK_INT < 30 -> {
-                wifiSub.text = "Needs Android 11 or newer"
-                wifiPill.visibility = View.GONE
-            }
             !devOn -> {
                 // Wireless debugging lives in Developer options; the guide says how to turn them on.
                 wifiSub.text = "Turn on Developer options first"
-                ui.stylePill(wifiPill, "Guide", glass, ink, null) { Guide.open(host, "devopts") }
+                wifiGuide = "devopts"
+                wifiPill.visibility = View.GONE // the row opens the guide
             }
             canSwitch -> {
+                wifiGuide = "wifi"
                 wifiSub.text = if (wifiOn) "On · pick this phone in Andromon" else "No cable, same Wi‑Fi"
                 if (wifiOn) ui.stylePill(wifiPill, "Turn off", glass, ink, null) { setAdbWifi(false) }
                 else ui.stylePill(wifiPill, "Turn on", color(R.color.fab), color(R.color.on_fab), null) { setAdbWifi(true) }
             }
             else -> {
                 wifiSub.text = "Set up once over USB"
-                ui.stylePill(wifiPill, "Guide", glass, ink, null) { Guide.open(host, "wifi") }
+                wifiGuide = "wifi"
+                wifiPill.visibility = View.GONE // the row opens the guide
             }
         }
     }
