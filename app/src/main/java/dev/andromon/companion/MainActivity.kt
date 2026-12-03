@@ -220,6 +220,8 @@ class MainActivity : Activity() {
         hidden = true
         // Covered by the tour: the finished splash can go without anyone seeing the app flash under it.
         splash?.let { if (!it.showing) { it.removeNow(); splash = null } }
+        // Out of sight: a good moment to swap to or from the Christmas-week icon.
+        LauncherIcon.update(this)
     }
 
     override fun onNewIntent(intent: Intent) {

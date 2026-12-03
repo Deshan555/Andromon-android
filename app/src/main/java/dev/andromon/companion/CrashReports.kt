@@ -30,6 +30,8 @@ class App : Application() {
         // Start reading the settings files now: Android loads each one on a thread of its own when it
         // is first opened, so the first screen and the link find them ready instead of waiting on disk.
         for (name in WARM_PREFS) getSharedPreferences(name, MODE_PRIVATE)
+        // The Christmas-week home-screen icon on or off (a quick package-manager check when nothing changes).
+        LauncherIcon.update(this)
         // Debug builds only: log disk and network use on the main thread (it makes the app stutter)
         // and leaked resources, as "StrictMode policy violation" in logcat. Release builds skip it.
         if (BuildConfig.DEBUG) {

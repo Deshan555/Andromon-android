@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Christmas-week launcher icon (LauncherIcon.kt switches to it): the robot in a Santa hat. Built
+     like ic_launcher (shown whole, never cropped); themed (monochrome) icons stay the usual robot. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/andromon_christmas_background" />
+    <foreground android:drawable="@android:color/transparent" />
+    <monochrome android:drawable="@drawable/andromon_monochrome" />
+</adaptive-icon>
