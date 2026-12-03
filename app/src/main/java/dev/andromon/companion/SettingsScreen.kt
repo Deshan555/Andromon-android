@@ -227,7 +227,7 @@ internal class SettingsScreen(host: MainActivity) : Screen(host) {
             addView(ui.glassCard(6) {
                 val version = runCatching { host.packageManager.getPackageInfo(host.packageName, 0).versionName }.getOrNull()
                 valueRow(R.drawable.ic_desktop, "Andromon Companion", "Helper app for Andromon on your computer", null).text =
-                    version?.let { "v$it (build ${BuildConfig.BUILD_NUMBER})" } ?: ""
+                    version?.let { "v$it (${AppVersion.build})" } ?: ""
                 // Updates.kt: the newest release in Andromon_Releases (latest.json), installed only when the person agrees.
                 updateValue = valueRow(R.drawable.ic_refresh, "Check for updates", "Looks for a newer version on GitHub") { checkUpdates() }
                 updateSwitch = switchRow(R.drawable.ic_clock, "Check automatically",

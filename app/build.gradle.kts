@@ -8,6 +8,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Which code a build was made from, for Settings › About and bug reports (AppVersion.kt): the git
+// commit, and whether there were uncommitted changes. Empty when git isn't there (a source archive).
+fun git(vararg args: String): String = runCatching {
+    providers.exec { commandLine("git", *args); isIgnoreExitValue = true }.standardOutput.asText.get().trim()
+}.getOrDefault("")
+val gitCommit = git("rev-parse", "--short=8", "HEAD")
+val gitDirty = gitCommit.isNotEmpty() && git("status", "--porcelain", "--untracked-files=no").isNotEmpty()
+
 android {
     namespace = "dev.andromon.companion"
     compileSdk = 36
@@ -22,6 +30,8 @@ android {
         // The release's build number, shown next to the version (Settings › About, Tools). Separate from
         // versionCode, which only goes up and is what Android and the PC compare.
         buildConfigField("int", "BUILD_NUMBER", "13")
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("boolean", "GIT_DIRTY", gitDirty.toString())
     }
 
     // Release signing. The release workflow (.github/workflows/android.yml), or anyone building by

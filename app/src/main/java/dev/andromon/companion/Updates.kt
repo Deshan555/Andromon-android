@@ -185,7 +185,7 @@ object Updates {
 
     private fun currentName(ctx: Context): String {
         val name = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
-        return "$name (build ${BuildConfig.BUILD_NUMBER})"
+        return "$name (${AppVersion.build})"
     }
 
     /** Downloads [rel], checks it against latest.json and hands it to Android's installer. */
