@@ -4,7 +4,6 @@
 package dev.andromon.companion
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -16,8 +15,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-import android.widget.TextView
-import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
@@ -34,49 +31,38 @@ internal class RecoverScreen(host: MainActivity) : Screen(host) {
         const val SHOWN_PER_KIND = 150
     }
 
-    private lateinit var access: View
-    private lateinit var status: TextView
+    /** The first deleted pictures found, four in a square. */
+    private val mosaic by lazy { HeroVisuals.Mosaic(ui, StatusHero.Surface.HERO, R.drawable.ic_image) }
+    private var mosaicOf: List<Recovery.Found>? = null
+    private val hero by lazy { StatusHero(ui, visual = mosaic.view, layout = StatusHero.Layout.SIDE, visualDp = 100) }
     private lateinit var list: LinearLayout
-    private lateinit var recoverPill: TextView
     private var found: List<Recovery.Found> = emptyList()
     private var scanning: AtomicBoolean? = null
     private var scanned = false
+    private var recovering = false
     private val dates = DateFormat.getDateInstance(DateFormat.MEDIUM)
     private val thumbs = Executors.newSingleThreadExecutor { r -> Thread(r, "recover-thumbs").apply { isDaemon = true } }
 
+    // Laid out like Memory: a short status card, then what was found. Where it looks and what can't
+    // be recovered: Settings › User guide › Recovering deleted files (Guide.kt).
     override fun build(): View = ui.column {
         addView(ui.topBar("Recover", host::goHome, R.drawable.ic_refresh, "Look again") { scan() }.first)
-        addView(ui.text(14f, color(R.color.ink_soft)) {
-            text = "Finds deleted photos, videos and files that are still on this phone: Android's 30-day trash, the recycle " +
-                "folders of gallery and file apps, and small thumbnail copies."
-            setLineSpacing(ui.dp(3).toFloat(), 1f)
-        }, ui.lp(top = 10))
-        access = accessCard()
-        addView(access, ui.lp(top = 16))
-        status = ui.text(14f, color(R.color.ink), ui.medium)
-        addView(status, ui.lp(top = 18))
-        recoverPill = ui.pill("Recover", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_down) { recover() }
-        addView(recoverPill, ui.lp(top = 12))
+        addView(hero.view, ui.lp(top = 16))
+        addView(ui.section("Deleted items") {
+            addView(Guide.button(host, ui, "recover"), ui.lp(w = WRAP_CONTENT, start = 8))
+        }, ui.lp(top = 26))
         list = ui.column()
-        addView(list, ui.lp(top = 4))
-        addView(ui.glassCard(16) {
-            addView(ui.text(14f, color(R.color.ink), ui.medium) { text = "What can't be recovered" })
-            addView(ui.text(13f, color(R.color.ink_soft)) {
-                text = "A phone encrypts its internal storage and wipes the space of deleted files, so a file that is no longer " +
-                    "in a trash or recycle folder is gone for good; no app can bring it back.\n\n" +
-                    "A memory card is different. Take it out, put it in your computer and use SD card recovery in Andromon. " +
-                    "Stop using the card until then, so the deleted files aren't overwritten."
-                setLineSpacing(ui.dp(3).toFloat(), 1f)
-            }, ui.lp(top = 6))
-        }, ui.lp(top = 20))
+        addView(list)
     }
 
     override fun onShow() {
         val ok = Cleaner.hasFileAccess(host)
-        access.visibility = if (ok) View.GONE else View.VISIBLE
         if (!ok) {
-            status.text = "Allow access to files to look for deleted items."
-            recoverPill.visibility = View.GONE
+            hero.status("No access", R.color.danger)
+            hero.title.text = "No access to files"
+            hero.sub.text = "Allow it to look for deleted items"
+            hero.action("Allow", R.drawable.ic_folder, "Allow access to files") { requestAccess() }
+            ui.setEnabled(hero.actionPill, true)
             list.removeAllViews()
             scanned = false
         } else if (!scanned) scan() else render()
@@ -86,22 +72,14 @@ internal class RecoverScreen(host: MainActivity) : Screen(host) {
 
     override fun onPermissionsResult() = onShow()
 
-    private fun accessCard() = ui.glassCard(16) {
-        addView(ui.text(16f, color(R.color.ink), ui.medium) { text = "Allow access to files" })
-        addView(ui.text(13f, color(R.color.ink_soft)) {
-            text = "Trash and recycle folders are hidden files, which Android only shows to apps with this access. " +
-                "Nothing is changed: recovering makes a copy."
-            setLineSpacing(ui.dp(2).toFloat(), 1f)
-        }, ui.lp(top = 4))
-        addView(ui.pill("Allow", color(R.color.fab), color(R.color.on_fab)) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                val pkg = Uri.fromParts("package", host.packageName, null)
-                runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)) }
-                    .onFailure { runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
-            } else {
-                host.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 71)
-            }
-        }, ui.lp(top = 14))
+    private fun requestAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val pkg = Uri.fromParts("package", host.packageName, null)
+            runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)) }
+                .onFailure { runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
+        } else {
+            host.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 71)
+        }
     }
 
     private fun scan() {
@@ -109,8 +87,12 @@ internal class RecoverScreen(host: MainActivity) : Screen(host) {
         scanning?.set(true)
         val stop = AtomicBoolean(false)
         scanning = stop
-        status.text = "Looking through your storage…"
-        recoverPill.visibility = View.GONE
+        hero.say("")
+        hero.status("Scanning", R.color.peach_dot)
+        hero.title.text = "Scanning…"
+        hero.sub.text = "Looking through your storage"
+        hero.hideAction()
+        fillMosaic(emptyList())
         list.removeAllViews()
         list.addView(ui.skeletonList(5, 48, bg = color(R.color.surface), gapDp = 8, squareIcon = true), ui.lp(top = 12))
         val own = Recovery.folder().path
@@ -129,37 +111,65 @@ internal class RecoverScreen(host: MainActivity) : Screen(host) {
     private fun render() {
         list.removeAllViews()
         if (found.isEmpty()) {
-            status.text = "Nothing recoverable was found."
-            recoverPill.visibility = View.GONE
+            hero.status("Done", R.color.good)
+            hero.title.text = "Nothing found"
+            hero.sub.text = "No deleted items to recover"
+            hero.hideAction()
+            fillMosaic(emptyList())
             return
         }
-        status.text = "${count(found.size)} found · ${fmtSize(found.sumOf { it.size })}"
+        var first = true
         for (kind in Recovery.Kind.values()) {
             val items = found.filter { it.kind == kind }
             if (items.isEmpty()) continue
-            list.addView(ui.section(kind.title) {
-                addView(ui.pill("Select all", color(R.color.glass_strong), color(R.color.ink)) {
+            list.addView(ui.row {
+                addView(ui.column {
+                    addView(ui.text(15f, color(R.color.ink), ui.medium) { text = kind.title })
+                    addView(ui.text(12f, color(R.color.ink_soft)) { text = "${count(items.size)} · ${fmtSize(items.sumOf { it.size })}" },
+                        ui.lp(top = 2))
+                }, ui.lp(w = 0, weight = 1f))
+                addView(ui.smallPill("Select all") {
                     val all = items.all { it.checked }
                     items.forEach { it.checked = !all }
                     render()
-                }.apply { textSize = 13f; minHeight = ui.dp(32) }, ui.lp(w = WRAP_CONTENT))
-            }, ui.lp(top = 22))
-            list.addView(ui.text(12f, color(R.color.ink_soft)) { text = "${count(items.size)} · ${kind.about}" }, ui.lp(top = 4))
+                }, ui.lp(w = WRAP_CONTENT, start = 8))
+            }, ui.lp(top = if (first) 12 else 22))
+            first = false
             for (item in items.take(SHOWN_PER_KIND)) list.addView(row(item), ui.lp(top = 8))
             if (items.size > SHOWN_PER_KIND) list.addView(ui.text(12f, color(R.color.ink_soft)) {
-                text = "And ${items.size - SHOWN_PER_KIND} older ones. “Select all” includes them."
+                text = "+ ${items.size - SHOWN_PER_KIND} older ones. Select all includes them."
             }, ui.lp(top = 8))
         }
-        updatePill()
+        updateHero()
     }
 
     private fun count(n: Int) = "%,d item".format(n) + if (n == 1) "" else "s"
 
-    private fun updatePill() {
+    /** Shows the first four deleted pictures (read small, off the main thread); empty tiles keep the picture icon. */
+    private fun fillMosaic(items: List<Recovery.Found>) {
+        val pics = items.filter { it.image }.take(4)
+        if (pics == mosaicOf) return
+        mosaicOf = pics
+        mosaic.clear()
+        mosaic.view.contentDescription = if (pics.isEmpty()) null else "The first pictures found"
+        if (pics.isEmpty()) return
+        background({ pics.map { thumbnail(it) } }) { r ->
+            if (mosaicOf !== pics) return@background
+            r.getOrNull()?.forEachIndexed { i, bmp -> if (bmp != null) mosaic.showPicture(mosaic.tiles[i], bmp) }
+        }
+    }
+
+    /** The card with results: how much was found, what's ticked, and Recover. */
+    private fun updateHero() {
         val picked = found.filter { it.checked }
-        recoverPill.visibility = View.VISIBLE
-        ui.setEnabled(recoverPill, picked.isNotEmpty())
-        ui.setLabel(recoverPill, if (picked.isEmpty()) "Select items to recover" else "Recover ${count(picked.size)} (${fmtSize(picked.sumOf { it.size })})")
+        if (recovering) hero.status("Copying", R.color.peach_dot) else hero.status("Found", R.color.good)
+        fillMosaic(found)
+        hero.title.text = count(found.size)
+        hero.sub.text = fmtSize(found.sumOf { it.size }) + " · " +
+            if (picked.isEmpty()) "tick the ones to recover" else "${picked.size} selected (${fmtSize(picked.sumOf { it.size })})"
+        hero.action(if (recovering) "Copying…" else "Recover", R.drawable.ic_down,
+            if (picked.isEmpty()) "Recover" else "Recover ${count(picked.size)}") { recover() }
+        ui.setEnabled(hero.actionPill, !recovering && picked.isNotEmpty())
     }
 
     private fun row(item: Recovery.Found) = ui.row {
@@ -185,7 +195,7 @@ internal class RecoverScreen(host: MainActivity) : Screen(host) {
             }, ui.lp(top = 3))
         }, ui.lp(w = 0, weight = 1f, start = 12))
         val check = ImageView(context).apply { setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5)) }
-        fun toggle() { item.checked = !item.checked; ui.setCheck(check, item.checked); updatePill() }
+        fun toggle() { item.checked = !item.checked; ui.setCheck(check, item.checked); updateHero() }
         ui.setCheck(check, item.checked)
         check.contentDescription = "Select ${item.name}"
         check.setOnClickListener { toggle() }
@@ -204,21 +214,17 @@ internal class RecoverScreen(host: MainActivity) : Screen(host) {
 
     private fun recover() {
         val picked = found.filter { it.checked }
-        if (picked.isEmpty()) return
-        ui.setEnabled(recoverPill, false)
-        ui.setLabel(recoverPill, "Copying…")
+        if (picked.isEmpty() || recovering) return
+        recovering = true
+        hero.say("")
+        updateHero()
         background({ Recovery.recover(host, picked) }) { r ->
+            recovering = false
             val n = r.getOrDefault(0)
             picked.forEach { it.checked = false }
             render()
-            AlertDialog.Builder(host)
-                .setTitle(if (n == picked.size) "Recovered ${count(n)}" else "Recovered $n of ${picked.size}")
-                .setMessage("The copies are in Download › Andromon › Recovered. The originals were left where they were." +
-                    if (n < picked.size) "\n\nSome couldn't be copied: there may not be enough free space." else "")
-                .setPositiveButton("OK", null)
-                .show()
+            hero.say(if (n == picked.size) "Recovered ${count(n)} to Download › Andromon › Recovered."
+                else "Recovered $n of ${picked.size} to Download › Andromon › Recovered. The rest couldn't be copied: there may not be enough free space.")
         }
     }
-
-    @Suppress("unused") private fun toast(msg: String) = Toast.makeText(host, msg, Toast.LENGTH_LONG).show()
 }

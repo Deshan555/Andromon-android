@@ -11,7 +11,6 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.format.DateUtils
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -58,6 +57,12 @@ internal class AppsScreen(host: MainActivity) : Screen(host) {
     private val queue = ArrayDeque<String>()
     private val dates = DateFormat.getDateInstance(DateFormat.MEDIUM)
 
+    /** Downloaded, system and disabled apps, each in its own tile. */
+    private val tiles by lazy {
+        HeroVisuals.statTiles(ui, StatusHero.Surface.GLASS, listOf("Downloaded", "System", "Disabled"),
+            listOf(R.drawable.ic_down, R.drawable.ic_settings, R.drawable.ic_eye_off))
+    }
+    private val hero by lazy { StatusHero(ui, visual = tiles.first, surface = StatusHero.Surface.GLASS, visualDp = 0) }
     private lateinit var search: EditText
     private lateinit var chips: Map<Filter, TextView>
     private lateinit var count: TextView
@@ -88,22 +93,25 @@ internal class AppsScreen(host: MainActivity) : Screen(host) {
             })
         }
         addView(search, ui.lp(top = 14))
+        addView(hero.view, ui.lp(top = 16))
+
+        // The list's own header: how many match, the guide and the sort order.
+        addView(ui.row {
+            count = ui.text(22f, color(R.color.ink), ui.light) { letterSpacing = -0.02f }
+            addView(count, ui.lp(w = 0, weight = 1f))
+            ui.loading(count, true) // the number of apps, once they are read
+            addView(Guide.button(host, ui, "apps"), ui.lp(w = WRAP_CONTENT, start = 8))
+            sortPill = ui.smallPill("", iconRes = R.drawable.ic_expand) { pickSort() }
+            addView(sortPill, ui.lp(w = WRAP_CONTENT, start = 8))
+        }, ui.lp(top = 26))
         addView(ui.row {
             chips = Filter.values().associateWith { f ->
                 ui.pill(f.label, 0, 0) { filter = f; render() }.apply { textSize = 14f; minHeight = ui.dp(38) }
             }
             chips.values.forEachIndexed { i, chip -> addView(chip, ui.lp(w = 0, weight = 1f, start = if (i == 0) 0 else 8)) }
-        }, ui.lp(top = 16))
-        addView(ui.row {
-            count = ui.text(22f, color(R.color.ink), ui.light) { letterSpacing = -0.02f }
-            addView(count, ui.lp(w = 0, weight = 1f))
-            ui.loading(count, true) // the number of apps, once they are read
-            sortPill = ui.pill("", color(R.color.surface), color(R.color.ink), R.drawable.ic_expand) { pickSort() }
-                .apply { textSize = 13f; minHeight = ui.dp(36) }
-            addView(sortPill, ui.lp(w = WRAP_CONTENT, start = 8))
-        }, ui.lp(top = 18))
+        }, ui.lp(top = 12))
         val (row, label) = ui.insight(R.drawable.ic_info, color(R.color.yellow)) { openUsageAccess() }
-        label.text = "Allow usage access to see app sizes, screen time and when apps were last used."
+        label.text = "Allow usage access for sizes and screen time"
         usageRow = row
         addView(row, ui.lp(top = 12))
         list = ui.card(color(R.color.surface), 6)
@@ -120,8 +128,29 @@ internal class AppsScreen(host: MainActivity) : Screen(host) {
         render() // filter chips, sort order and placeholder rows until the apps are read
     }
 
+    /** The summary card: every app, then the downloaded ones and their size. */
+    private fun showHero() {
+        val access = Cleaner.hasUsageAccess(host)
+        usageRow.visibility = if (access) View.GONE else View.VISIBLE
+        when {
+            !loaded -> hero.status("Reading…", R.color.peach_dot)
+            !access -> hero.status("Limited", R.color.peach_dot)
+            else -> hero.status("Full details", R.color.good)
+        }
+        if (!loaded) { hero.title.text = "–"; hero.sub.text = ""; hero.detail(""); tiles.second.forEach { it.text = "–" }; return }
+        val user = apps.filter { !it.system }
+        val bytes = user.mapNotNull { it.size }.sum()
+        hero.title.text = "${apps.size} apps"
+        hero.sub.text = if (bytes > 0) "Downloaded apps take up ${fmtSize(bytes)}" else "On this phone"
+        val disabled = apps.count { !it.enabled }
+        hero.detail("")
+        val (downloaded, system, off) = tiles.second
+        downloaded.text = "${user.size}"; system.text = "${apps.size - user.size}"; off.text = "$disabled"
+        tiles.first.contentDescription = "${user.size} downloaded, ${apps.size - user.size} system, $disabled disabled"
+    }
+
     override fun onShow() {
-        usageRow.visibility = if (Cleaner.hasUsageAccess(host)) View.GONE else View.VISIBLE
+        showHero()
         if (!loaded) load() else showPending()
     }
 
@@ -150,6 +179,7 @@ internal class AppsScreen(host: MainActivity) : Screen(host) {
             loaded = true
             val keep = apps.filter { it.checked }.map { it.pkg }.toSet()
             apps = r.getOrDefault(emptyList()).onEach { it.checked = it.pkg in keep }
+            showHero()
             render()
             showPending()
         }
@@ -376,8 +406,7 @@ internal class AppsScreen(host: MainActivity) : Screen(host) {
         background({ Trackers.scan(host, app.apkPaths) to Trackers.known(host) }) { r ->
             if (!dialog.isShowing) return@background
             val (found, known) = r.getOrNull() ?: run { text.text = "This app's code couldn't be read."; return@background }
-            val note = "\n\nChecked against $known trackers known to Exodus Privacy. A tracker in the code isn't proof " +
-                "that it is switched on, and well-hidden code isn't found."
+            val note = "\n\nChecked against $known known trackers (Exodus Privacy). Code found isn't always switched on."
             text.text = if (found.isEmpty()) "No known trackers found.$note" else
                 (if (found.size == 1) "1 tracker found:" else "${found.size} trackers found:") + "\n\n" +
                     found.joinToString("\n\n") { t -> "• ${t.name}" + if (t.categories.isEmpty()) "" else "\n   ${t.categories}" } + note

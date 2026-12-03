@@ -42,6 +42,9 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
     private lateinit var selectRange: (Int) -> Unit
     private lateinit var content: LinearLayout
     private lateinit var loading: View
+    /** The top three of the page (screen time, data, battery or storage), with their share. */
+    private val top by lazy { HeroVisuals.Leaderboard(ui, StatusHero.Surface.HERO) }
+    private val hero by lazy { StatusHero(ui, visual = top.view, visualDp = 0) }
 
     companion object {
         /** Segment to show next time Stats opens (the PC link screen's summary opens "PC link"). */
@@ -49,8 +52,10 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
     }
 
     override fun build(): View = ui.column {
-        addView(ui.topBar("Stats", host::goHome, R.drawable.ic_refresh, "Refresh") { load() }.first)
-        addView(ui.subtitle("How apps use this phone, from Android's own records"), ui.lp(top = 6))
+        addView(ui.topBar("Stats", host::goHome).first)
+        // The figure of the chosen segment; the explanations are in Settings › User guide › "stats".
+        addView(hero.view, ui.lp(top = 16))
+        hero.action("Refresh", R.drawable.ic_refresh) { load() }
         val strip = ui.row {
             chips = Segment.values().associateWith { s ->
                 ui.smallPill(s.label) { pick(s) }.apply { minHeight = ui.dp(40); textSize = 14f }
@@ -120,6 +125,7 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
         val days = if (week) 7 else 1
         if (content.childCount == 0) placeholder()
         else if (content.tag != PLACEHOLDER) { loading.visibility = View.VISIBLE; content.alpha = 0.5f }
+        hero.status("Loading", R.color.peach_dot)
         if (s != Segment.LINK && s != Segment.BATTERY && !AppStats.hasUsageAccess(host)) {
             show(my) { needsUsageAccess() }
             return
@@ -160,41 +166,38 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
         content.fill()
     }
 
-    /** What the page looks like while its first figures load: the hero with a turning circle, then placeholder rows. */
+    /** What the page looks like while its first figures load: the hero's figure turns, then placeholder rows. */
     private fun placeholder() {
         content.tag = PLACEHOLDER
-        content.addView(ui.heroCard(18) {
-            addView(ui.row {
-                addView(ui.skeleton(circle = true), ui.lp(w = ui.dp(34), h = ui.dp(34)))
-                addView(ui.skeleton(), ui.lp(w = ui.dp(140), h = ui.dp(12), start = 10))
-            })
-            addView(ui.spinner(36), ui.lp(w = ui.dp(36), h = ui.dp(36), top = 22))
-            addView(ui.skeleton(), ui.lp(w = ui.dp(190), h = ui.dp(10), top = 18))
-        }, ui.lp(top = 20))
-        content.addView(ui.glassCard(6) { addView(ui.skeletonList(6, 40, lines = 3)) }, ui.lp(top = 12))
+        ui.loading(hero.title, true)
+        top.set(emptyList())
+        hero.sub.text = ""
+        hero.detail("")
+        content.addView(ui.glassCard(6) { addView(ui.skeletonList(6, 40, lines = 3)) }, ui.lp(top = 20))
     }
 
     // ---------- shared parts ----------
 
-    /** The hero card: what is measured, the figure, and a line under it. */
-    private fun LinearLayout.hero(icon: Int, label: String, figure: CharSequence, sub: String) {
-        addView(ui.heroCard(18) {
-            addView(ui.row {
-                addView(ui.chipIcon(icon))
-                addView(ui.text(15f, color(R.color.ink), ui.medium) { text = label; maxLines = 2 }, ui.lp(w = 0, weight = 1f, start = 10))
-            })
-            addView(ui.text(if (figure.length > 9) 36f else 44f, color(R.color.ink), ui.regular) {
-                text = figure; letterSpacing = -0.03f; maxLines = 1
-            }, ui.lp(top = 14))
-            addView(ui.text(13f, color(R.color.ink), ui.medium) { text = sub; setLineSpacing(ui.dp(2).toFloat(), 1f) }, ui.lp(top = 8))
-        }, ui.lp(top = 20))
+    /** Fills the status card: the figure, what it measures, and a line with more. */
+    private fun hero(label: String, figure: CharSequence, detail: String, status: String = "Updated", dot: Int = R.color.good,
+                     leaders: List<AppStats.Row> = emptyList(), total: Double = 0.0, fmt: (Double) -> String = { "" }) {
+        top.set(leaders.filter { it.value > 0 }.take(3).map {
+            HeroVisuals.Leaderboard.Entry(it.icon, it.label, fmt(it.value), if (total > 0) (it.value / total).toFloat() else 0f)
+        })
+        ui.loading(hero.title, false)
+        hero.status(status, dot)
+        hero.title.text = figure
+        hero.sub.text = label
+        hero.detail(detail)
     }
 
     /** A card with a bar chart: title, a line or legend under it, the bars. */
     private fun LinearLayout.chart(title: String, sub: String, bars: List<List<Float>>, labels: List<String>, highlight: Int,
                                    stack: List<Int>, legend: List<Pair<String, Int>> = emptyList(), describe: String) {
         addView(ui.glassCard(16) {
-            val (head, s) = ui.cardHeader(R.drawable.ic_chart, title)
+            val (head, s) = ui.cardHeader(R.drawable.ic_chart, title) {
+                addView(Guide.button(host, ui, "stats"), ui.lp(w = WRAP_CONTENT, start = 8))
+            }
             s.text = sub; s.maxLines = 2
             addView(head)
             if (legend.isNotEmpty()) addView(ui.row {
@@ -209,7 +212,7 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
                 this.bars = bars; this.labels = labels; this.highlight = highlight
                 contentDescription = describe
             }, ui.lp(h = ui.dp(150), top = 16))
-        }, ui.lp(top = 12))
+        }, ui.lp(top = if (childCount == 0) 20 else 12))
     }
 
     /** Section heading and the list card; long lists show 15 rows and a "Show all" pill. */
@@ -242,15 +245,16 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
 
     private fun LinearLayout.usage(u: AppStats.Usage) {
         val top = u.apps.firstOrNull()
-        hero(R.drawable.ic_timer, "Screen time " + range(), duration(u.totalMs),
+        hero("Screen time " + range(), duration(u.totalMs),
             listOfNotNull(plural(u.opens, "open"), top?.let { "most used: ${it.label}" },
-                if (week) "about ${duration(u.totalMs / 7)} a day" else null).joinToString(" · "))
+                if (week) "about ${duration(u.totalMs / 7)} a day" else null).joinToString(" · "),
+            leaders = u.apps, total = u.totalMs.toDouble(), fmt = { duration(it.toLong()) })
         val perDay = u.daily.map { it.values[0] }
         chart("Last 7 days", "Screen time per day · average ${duration((perDay.sum() / 7).toLong())}",
             u.daily.map { listOf((it.values[0] / 60_000).toFloat()) }, weekdays(u.daily.map { it.date }), 6,
             listOf(color(R.color.green_dot)), describe = "Screen time per day, last 7 days: " +
                 u.daily.joinToString(", ") { "${it.date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${duration(it.values[0].toLong())}" })
-        list("Apps", u.apps, "From Android's usage records. The home screen and the system bars aren't counted; an open is an app coming to the front.") { r ->
+        list("Apps", u.apps, null) { r ->
             val opens = r.extra["opens"] as Int
             val last = r.extra["lastUsed"] as Long
             ui.shareRow(r.icon, R.drawable.ic_apps, r.label, duration(r.value.toLong()), (r.value / u.totalMs.coerceAtLeast(1)).toFloat(),
@@ -261,16 +265,14 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
 
     private fun LinearLayout.data(d: AppStats.Data) {
         val total = (d.mobile + d.wifi).toDouble()
-        hero(R.drawable.ic_swap, "Data used " + range(), fmtSize(d.mobile + d.wifi),
-            "Mobile ${fmtSize(d.mobile)} · Wi‑Fi ${fmtSize(d.wifi)}")
+        hero("Data used " + range(), fmtSize(d.mobile + d.wifi),
+            "Mobile ${fmtSize(d.mobile)} · Wi‑Fi ${fmtSize(d.wifi)}", leaders = d.apps, total = total, fmt = { fmtSize(it.toLong()) })
         val mobileC = color(R.color.cat_blue); val wifiC = color(R.color.green_dot)
         chart("Last 7 days", "Data per day, mobile and Wi‑Fi",
             d.daily.map { b -> b.values.map { (it / 1e6).toFloat() } }, weekdays(d.daily.map { it.date }), 6,
             listOf(mobileC, wifiC), listOf("Mobile" to mobileC, "Wi‑Fi" to wifiC),
             "Data per day, last 7 days: " + d.daily.joinToString(", ") { "${it.date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${fmtSize(it.values.sum().toLong())}" })
-        list("Apps", d.apps, listOfNotNull(d.mobileProblem,
-            "Bytes sent and received, as Android counts them. Android keeps them in 2-hour blocks, so Today can include a little from late yesterday.")
-            .joinToString(" ")) { r ->
+        list("Apps", d.apps, d.mobileProblem) { r ->
             ui.shareRow(r.icon, if (r.pkg == null) R.drawable.ic_info else R.drawable.ic_apps, r.label, fmtSize(r.value.toLong()), (r.value / total.coerceAtLeast(1.0)).toFloat(),
                 "${pct(r.value, total)} · mobile ${fmtSize(r.extra["mobile"] as Long)} · Wi‑Fi ${fmtSize(r.extra["wifi"] as Long)}", openApp(r.pkg))
         }
@@ -280,20 +282,20 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
 
     private fun LinearLayout.battery(b: AppStats.Battery) {
         if (b.source == "none") {
-            hero(R.drawable.ic_battery, "Battery use per app", "–", "Not available on this phone right now")
+            hero("Battery use per app", "–", "Not available on this phone right now", "Unavailable", R.color.peach_dot)
             val (card, _) = ui.emptyCard(R.drawable.ic_battery, b.reason ?: "Android didn't share battery use per app.",
                 "Set up privileged access") { host.showSettings("privileged") }
-            addView(card, ui.lp(top = 12))
+            addView(card, ui.lp(top = 20))
             return
         }
         val total = b.totalMah ?: b.apps.sumOf { it.value }
-        hero(R.drawable.ic_battery, "Battery use since the last full charge", mah(total),
-            listOfNotNull("Android's estimate", b.since?.let { "since ${ago(it)}" }, b.apps.firstOrNull()?.let { "most: ${it.label}" }).joinToString(" · "))
+        hero("Battery use since the last full charge", mah(total),
+            listOfNotNull("Android's estimate", b.since?.let { "since ${ago(it)}" }, b.apps.firstOrNull()?.let { "most: ${it.label}" }).joinToString(" · "),
+            leaders = b.apps, total = total, fmt = ::mah)
         val top = b.apps.take(7)
         chart("Top apps", "Numbered as in the list below", top.map { listOf(it.value.toFloat()) }, top.indices.map { "${it + 1}" }, -1,
             listOf(color(R.color.green_dot)), describe = "Battery use of the top apps: " + top.joinToString(", ") { "${it.label} ${mah(it.value)}" })
-        list("Apps", b.apps, if (b.source == "batterystats") "From Android's battery statistics, the same estimate as Settings › Battery."
-            else "From Android's battery statistics, read through privileged access.") { r ->
+        list("Apps", b.apps, null) { r ->
             val i = b.apps.indexOf(r)
             ui.shareRow(r.icon, if (r.pkg == null) R.drawable.ic_info else R.drawable.ic_apps,
                 (if (i in 0..6) "${i + 1}. " else "") + r.label, mah(r.value), (r.value / total.coerceAtLeast(0.1)).toFloat(),
@@ -303,15 +305,16 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
 
     private fun LinearLayout.storage(s: AppStats.Storage) {
         val total = (s.appBytes + s.dataBytes + s.cacheBytes).toDouble()
-        hero(R.drawable.ic_storage, "Apps take up", fmtSize(total.toLong()),
-            "${plural(s.apps.size, "app")} · apps ${fmtSize(s.appBytes)} · data ${fmtSize(s.dataBytes)} · cache ${fmtSize(s.cacheBytes)}")
+        hero("Apps take up", fmtSize(total.toLong()),
+            "${plural(s.apps.size, "app")} · apps ${fmtSize(s.appBytes)} · data ${fmtSize(s.dataBytes)} · cache ${fmtSize(s.cacheBytes)}",
+            leaders = s.apps, total = total, fmt = { fmtSize(it.toLong()) })
         val top = s.apps.take(7)
         val appC = color(R.color.cat_blue); val dataC = color(R.color.green_dot); val cacheC = color(R.color.cat_yellow)
         chart("Biggest apps", "Numbered as in the list below", top.map { r ->
             listOf((r.extra["app"] as Long / 1e6).toFloat(), (r.extra["data"] as Long / 1e6).toFloat(), (r.extra["cache"] as Long / 1e6).toFloat())
         }, top.indices.map { "${it + 1}" }, -1, listOf(appC, dataC, cacheC), listOf("App" to appC, "Data" to dataC, "Cache" to cacheC),
             "Biggest apps: " + top.joinToString(", ") { "${it.label} ${fmtSize(it.value.toLong())}" })
-        list("Apps", s.apps, "App, data and cache size as Android counts them. Caches can be cleared from Andromon on your computer (Apps › Clear app caches).") { r ->
+        list("Apps", s.apps, null) { r ->
             val i = s.apps.indexOf(r)
             ui.shareRow(r.icon, R.drawable.ic_apps, (if (i in 0..6) "${i + 1}. " else "") + r.label, fmtSize(r.value.toLong()),
                 (r.value / total.coerceAtLeast(1.0)).toFloat(),
@@ -326,9 +329,10 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
         val calls = HashMap<String, Int>()
         range.forEach { d -> d.calls.forEach { (k, v) -> calls[k] = (calls[k] ?: 0) + v } }
         val callTotal = calls.values.sum()
-        hero(R.drawable.ic_desktop, "Linked to a computer " + range(), duration(linked),
-            listOf(plural(range.sumOf { it.sessions }, "session"), plural(callTotal, "request"),
-                if (LinkStats.linkedNow()) "linked now" else "not linked now").joinToString(" · "))
+        val now = LinkStats.linkedNow()
+        hero("Linked to a computer " + range(), duration(linked),
+            listOf(plural(range.sumOf { it.sessions }, "session"), plural(callTotal, "request")).joinToString(" · "),
+            if (now) "Linked" else "Not linked", if (now) R.color.good else R.color.peach_dot)
         chart("Last 7 days", "Time linked per day", days.map { listOf((it.linkedMs / 60_000f)) },
             weekdays(days.map { java.time.LocalDate.parse(it.date) }), 6, listOf(color(R.color.green_dot)),
             describe = "Time linked per day, last 7 days: " + days.joinToString(", ") { "${it.date} ${duration(it.linkedMs)}" })
@@ -368,14 +372,13 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
         val computers = LinkStats.computers(host)
         addView(ui.section("Computers"), ui.lp(top = 26))
         addView(ui.glassCard(6) {
-            if (computers.isEmpty()) UiRows(host, ui).note(this, "No computer has said its name yet. Andromon on your computer does when it connects.")
+            if (computers.isEmpty()) UiRows(host, ui).note(this, "No computers yet.")
             computers.forEach { c ->
                 val r = UiRows(host, ui).value(this, R.drawable.ic_desktop, c.optString("name"),
                     listOf(c.optString("os"), c.optString("app"), "last seen ${ago(c.optLong("last"))}").filter { it.isNotBlank() }.joinToString(" · "), null)
                 r.value?.text = ""
                 PrivacyBlur.always(r.title) // the computer's name
             }
-            UiRows(host, ui).note(this, "Kept on this phone for 30 days. Settings › PC link › Clear link history removes it.")
         }, ui.lp(top = 12))
     }
 
@@ -398,16 +401,15 @@ internal class StatsScreen(host: MainActivity) : Screen(host) {
     // ---------- states ----------
 
     private fun LinearLayout.needsUsageAccess() {
-        val (card, _) = ui.emptyCard(R.drawable.ic_lock,
-            "Usage access is off. Android needs it before an app can show screen time, data use and app sizes. " +
-                "Andromon turns it on when it installs this app; you can also allow it yourself.",
+        hero("Usage access is off", "–", "", "No access", R.color.danger)
+        val (card, _) = ui.emptyCard(R.drawable.ic_lock, "Allow usage access to see screen time, data use and app sizes.",
             "Allow usage access") { openUsageAccess() }
         addView(card, ui.lp(top = 20))
     }
 
     private fun LinearLayout.failed(e: Throwable?) {
-        val (card, _) = ui.emptyCard(R.drawable.ic_warning,
-            "Couldn't read these figures" + (e?.message?.let { ": $it" } ?: ".") + " Try again with the refresh button.",
+        hero(segment.label, "–", "", "Failed", R.color.danger)
+        val (card, _) = ui.emptyCard(R.drawable.ic_warning, "Couldn't read these figures" + (e?.message?.let { ": $it" } ?: "."),
             "Try again") { load() }
         addView(card, ui.lp(top = 20))
     }

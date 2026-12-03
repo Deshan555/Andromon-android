@@ -18,7 +18,6 @@ import android.webkit.MimeTypeMap
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.nio.file.Files
@@ -111,44 +110,43 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
         override fun run() {
             val s = scan ?: return
             if (!visible) return
+            val finished = s.root.done // read first, so the card gets one last update once it's done
             updateSummary()
             if (state() != shownState) renderList()
-            if (!s.root.done) handler.postDelayed(this, 500)
+            if (!finished) handler.postDelayed(this, 500)
         }
     }
 
-    private lateinit var accessCard: View
+    /** How the storage is shared out: this folder's biggest folders, the rest of it, everything else, and free space. */
+    private val spread by lazy { SegmentBar(host).apply { track(StatusHero.softOf(ui, StatusHero.Surface.GLASS)) } }
+    private val legend by lazy { ui.column {} }
+    private val spreadView by lazy { ui.column { addView(spread, ui.lp(h = ui.dp(18))); addView(legend, ui.lp(top = 10)) } }
+    private val hero by lazy { StatusHero(ui, visual = spreadView, surface = StatusHero.Surface.GLASS, visualDp = 0) }
     private lateinit var content: LinearLayout
     private lateinit var volumeRow: LinearLayout
     private lateinit var crumbs: LinearLayout
     private lateinit var crumbScroll: HorizontalScrollView
-    private lateinit var title: TextView
-    private lateinit var summary: TextView
-    private lateinit var hint: TextView
     private lateinit var list: LinearLayout
 
+    // Laid out like Memory: a short status card, then the folders. How to use it and why sizes add
+    // up to less than the space in use: Settings › User guide › Folder sizes (Guide.kt).
     override fun build(): View = ui.column {
         addView(ui.topBar("Storage", { if (!onBack()) host.goHome() }, R.drawable.ic_refresh, "Measure again") {
             scan?.let { open(it.volume, cur?.file) }
         }.first)
-        accessCard = accessCard()
-        addView(accessCard, ui.lp(top = 20))
+        addView(hero.view, ui.lp(top = 16))
+        hero.sub.apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.MIDDLE }
         content = ui.column {
             volumeRow = ui.row()
-            addView(volumeRow, ui.lp(top = 18))
-            crumbs = ui.row()
-            crumbScroll = HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(crumbs)
-            }
-            addView(crumbScroll, ui.lp(top = 14))
-            addView(ui.heroCard(16) {
-                title = ui.text(22f, color(R.color.ink), ui.light) { letterSpacing = -0.02f; maxLines = 2; ellipsize = TextUtils.TruncateAt.MIDDLE }
-                addView(title)
-                summary = ui.text(14f, color(R.color.ink), ui.medium)
-                addView(summary, ui.lp(top = 6))
-                hint = ui.text(12f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-                addView(hint, ui.lp(top = 6))
+            addView(volumeRow, ui.lp(top = 12))
+            addView(ui.row {
+                crumbs = ui.row()
+                crumbScroll = HorizontalScrollView(context).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(crumbs)
+                }
+                addView(crumbScroll, ui.lp(w = 0, weight = 1f))
+                addView(Guide.button(host, ui, "storage"), ui.lp(w = WRAP_CONTENT, start = 8))
             }, ui.lp(top = 12))
             list = ui.card(color(R.color.surface), 6)
             list.addView(ui.skeletonList(6, 40, lines = 3, squareIcon = true))
@@ -160,10 +158,20 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
     override fun onShow() {
         visible = true
         val access = Cleaner.hasFileAccess(host)
-        accessCard.visibility = if (access) View.GONE else View.VISIBLE
         content.visibility = if (access) View.VISIBLE else View.GONE
-        if (!access) return
+        if (!access) {
+            hero.status("No access", R.color.danger)
+            hero.title.text = "No access to files"
+            hero.sub.text = "Allow it to measure your folders"
+            hero.detail("")
+            spread.segments = emptyList(); legend.removeAllViews()
+            hero.action("Allow", R.drawable.ic_folder, "Allow access to files") { requestAccess() }
+            return
+        }
+        hero.hideAction()
         if (scan == null) {
+            hero.status("Measuring", R.color.peach_dot)
+            hero.title.text = "Measuring…"
             background({ Cleaner.volumes(host).filter { it.dir != null } }) { r ->
                 volumes = r.getOrDefault(emptyList())
                 if (scan == null) volumes.firstOrNull()?.let { open(it, null) }
@@ -184,34 +192,21 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
     /** Back goes up one folder first; from the top of a volume it leaves the screen. */
     override fun onBack(): Boolean {
         val up = cur?.parent ?: return false
-        show(up)
+        go(up)
         return true
     }
 
     // ---------- access ----------
 
-    private fun accessCard() = ui.glassCard(16) {
-        addView(ui.row {
-            addView(ui.iconTile(R.drawable.ic_folder, color(R.color.cat_yellow), color(R.color.yellow_tile), 46, 22),
-                ui.lp(w = ui.dp(46), h = ui.dp(46)))
-            addView(ui.column {
-                addView(ui.text(16f, color(R.color.ink), ui.medium) { text = "Allow access to files" })
-                addView(ui.text(13f, color(R.color.ink_soft)) {
-                    text = "Needed to measure the folders on your storage and SD card. Nothing is deleted unless you choose it and confirm."
-                    setLineSpacing(ui.dp(2).toFloat(), 1f)
-                }, ui.lp(top = 4))
-            }, ui.lp(w = 0, weight = 1f, start = 14))
-        })
-        addView(ui.pill("Allow", color(R.color.fab), color(R.color.on_fab)) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                val pkg = Uri.fromParts("package", host.packageName, null)
-                runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)) }
-                    .onFailure { runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
-            } else {
-                host.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
-            }
-        }, ui.lp(top = 14))
+    private fun requestAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val pkg = Uri.fromParts("package", host.packageName, null)
+            runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)) }
+                .onFailure { runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
+        } else {
+            host.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
+        }
     }
 
     // ---------- navigation ----------
@@ -237,13 +232,18 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
         }) { r -> if (scan === s) show(r.getOrDefault(s.root)) }
     }
 
+    /** Goes to [node] because the user asked: the note about the last action is cleared. */
+    private fun go(node: Node) {
+        hero.say("")
+        show(node)
+    }
+
     private fun show(node: Node) {
         val s = scan ?: return
         cur = node
         curFiles = emptyList()
         shownState = -1
         renderCrumbs()
-        title.text = if (node.parent == null) s.volume.name else node.file.name
         list.removeAllViews()
         list.addView(ui.skeletonList(6, 40, lines = 3, squareIcon = true))
         updateSummary()
@@ -276,7 +276,7 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
             val on = v.dir?.path == scan?.volume?.dir?.path
             volumeRow.addView(ui.pill(v.name, color(if (on) R.color.fab else R.color.glass_strong),
                 color(if (on) R.color.on_fab else R.color.ink), if (v.removable) R.drawable.ic_sd else null) {
-                if (!on) open(v, null)
+                if (!on) { hero.say(""); open(v, null) }
             }.apply { textSize = 13f; minHeight = ui.dp(38); maxLines = 1 }, ui.lp(w = 0, weight = 1f, start = if (i == 0) 0 else 8))
         }
     }
@@ -290,29 +290,67 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
             val last = i == chain.lastIndex
             val label = if (n.parent == null) scan?.volume?.name ?: "Storage" else n.file.name
             crumbs.addView(ui.pill(label, color(if (last) R.color.glass_strong else R.color.glass), color(R.color.ink)) {
-                if (!last) show(n)
+                if (!last) go(n)
             }.apply { textSize = 13f; minHeight = ui.dp(34); setPadding(ui.dp(14), 0, ui.dp(14), 0); maxLines = 1 },
                 ui.lp(w = WRAP_CONTENT))
         }
         crumbScroll.post { crumbScroll.fullScroll(View.FOCUS_RIGHT) }
     }
 
+    /** The card: this folder's size and files, and how full the storage is (the bar). */
     private fun updateSummary() {
         val s = scan ?: return
         val n = cur ?: return
-        summary.text = when {
-            n.unreadable -> "Can't be read"
-            n.done -> "${fmtSize(n.size)} · ${count(n.files, "file")}"
-            else -> "Measuring… ${fmtSize(s.measured.get())} found on this storage so far"
+        val name = if (n.parent == null) s.volume.name else n.file.name
+        when {
+            n.unreadable -> {
+                hero.status("Closed", R.color.danger)
+                hero.title.text = "Can't be read"
+                hero.sub.text = "$name · closed to apps by Android"
+            }
+            n.done -> {
+                if (s.root.done) hero.status("Measured", R.color.good) else hero.status("Measuring", R.color.peach_dot)
+                hero.title.text = fmtSize(n.size)
+                hero.sub.text = "$name · ${count(n.files, "file")}"
+            }
+            else -> {
+                hero.status("Measuring", R.color.peach_dot)
+                hero.title.text = "Measuring…"
+                hero.sub.text = "$name · ${fmtSize(s.measured.get())} found so far"
+            }
         }
-        hint.text = when {
-            n.unreadable -> "Android doesn't let apps look into this folder" +
-                (if (Build.VERSION.SDK_INT >= 30) " (Android/data and Android/obb are closed to apps since Android 11)." else ".")
-            n.parent == null -> "${fmtSize(s.volume.total - s.volume.free)} of ${fmtSize(s.volume.total)} is in use on this storage. " +
-                "Folders here add up to less: installed apps, their private data and Android itself aren't visible to a file browser."
-            else -> "Tap a folder to go in, a file to open it. The three dots have more."
+        val v = s.volume
+        val used = (v.total - v.free).coerceAtLeast(0L)
+        hero.detail("${fmtSize(used)} of ${fmtSize(v.total)} in use · ${fmtSize(v.free)} free")
+        showSpread(n, name, used, v.total, v.free)
+        spread.contentDescription = "${v.name}: ${fmtSize(used)} of ${fmtSize(v.total)} in use"
+    }
+
+    /** The bar and its key: up to four of [n]'s biggest folders, the rest of [n], what's used elsewhere, and free space. */
+    private fun showSpread(n: Node, name: String, used: Long, total: Long, free: Long) {
+        val whole = total.coerceAtLeast(1L).toFloat()
+        val colours = listOf(R.color.ink, R.color.cat_teal, R.color.green_dot, R.color.cat_yellow).map(::color)
+        val biggest = (n.dirs ?: emptyList()).filter { it.size > 0 }.sortedByDescending { it.size }.take(4)
+        val parts = ArrayList<Triple<String, Long, Int>>()
+        biggest.forEachIndexed { i, d -> parts += Triple(d.file.name, d.size, colours[i]) }
+        val rest = (n.size - biggest.sumOf { it.size }).coerceAtLeast(0L)
+        if (rest > 0) parts += Triple(if (biggest.isEmpty()) name else "Other files here", rest, color(R.color.cat_purple))
+        val elsewhere = (used - n.size).coerceAtLeast(0L)
+        if (elsewhere > 0) parts += Triple(if (n.parent == null) "Apps & system" else "Elsewhere", elsewhere, color(R.color.ink_faint))
+        spread.segments = parts.map { it.second / whole to it.third }
+        legend.removeAllViews()
+        (parts + Triple("Free", free, StatusHero.softOf(ui, StatusHero.Surface.GLASS))).chunked(2).forEachIndexed { r, pair ->
+            legend.addView(ui.row {
+                pair.forEachIndexed { i, (label, bytes, c) ->
+                    val (row, dot, text) = ui.dotLabel()
+                    dot.background = ui.circle(c)
+                    text.text = "$label · ${fmtSize(bytes)}"
+                    text.textSize = 12f; text.maxLines = 1; text.ellipsize = TextUtils.TruncateAt.MIDDLE
+                    addView(row, ui.lp(w = 0, weight = 1f, start = if (i == 0) 0 else 8))
+                }
+                if (pair.size == 1) addView(ui.spacer(), ui.lp(w = 0, h = 1, weight = 1f, start = 8))
+            }, ui.lp(top = if (r == 0) 0 else 6))
         }
-        hint.visibility = View.VISIBLE
     }
 
     // ---------- list ----------
@@ -332,7 +370,7 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
                     text = "Up to " + if (up.parent == null) scan?.volume?.name else up.file.name
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE
                 }, ui.lp(w = 0, weight = 1f, start = 12))
-                setOnClickListener { show(up) }
+                setOnClickListener { go(up) }
             })
         }
         val rows = (n.dirs.orEmpty().map { Row(it.file.name, if (it.done) it.size else null, it, null) } +
@@ -383,7 +421,7 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
             contentDescription = "More for ${r.name}"
             setOnClickListener { menu(r) }
         }, ui.lp(w = ui.dp(38), h = ui.dp(38), start = 2))
-        setOnClickListener { if (r.dir != null) show(r.dir) else openFile(r.file!!.file) }
+        setOnClickListener { if (r.dir != null) go(r.dir) else openFile(r.file!!.file) }
     }
 
     private fun note(t: String) = ui.text(14f, color(R.color.ink_soft)) {
@@ -398,7 +436,7 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
     private fun menu(r: Row) {
         val target = r.dir?.file ?: r.file!!.file
         val options = buildList<Pair<String, () -> Unit>> {
-            if (r.dir != null) add("Open folder" to { show(r.dir) }) else add("Open" to { openFile(target) })
+            if (r.dir != null) add("Open folder" to { go(r.dir) }) else add("Open" to { openFile(target) })
             if (Archives.isZip(target)) add("Extract here" to { extract(target, "") })
             add("Compress to zip…" to { askCompress(target) })
             add("Delete…" to { confirmDelete(r, target) })
@@ -465,8 +503,8 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
             val err = res.exceptionOrNull()
             when {
                 err is Archives.NeedsPassword && onWrongPassword != null -> onWrongPassword()
-                err != null -> toast("That didn't work: ${err.message ?: "the archive is damaged or there is no space left"}")
-                else -> toast("Made “${res.getOrNull()?.name}”")
+                err != null -> hero.say("That didn't work: ${err.message ?: "the archive is damaged or there is no space left"}")
+                else -> hero.say("Made “${res.getOrNull()?.name}”.")
             }
             if (scan === s) open(s.volume, here)
         }
@@ -515,8 +553,8 @@ internal class StorageScreen(host: MainActivity) : Screen(host) {
                     removed.chunked(500).forEach { MediaScannerConnection.scanFile(host, it.toTypedArray(), null, null) }
                     ok
                 }) { res ->
-                    if (res.getOrDefault(false) != true)
-                        toast("Some of it couldn't be deleted (in use, or on a read-only SD card).")
+                    hero.say(if (res.getOrDefault(false) == true) "Deleted “${r.name}”."
+                        else "Some of it couldn't be deleted (in use, or on a read-only SD card).")
                     if (scan === s) open(s.volume, here) // sizes changed: measure again, stay in this folder
                 }
             }

@@ -41,6 +41,7 @@ import java.util.Date
  * Hardware test: a checklist of guided checks. Where the phone can tell by itself (touch grid,
  * buttons, sensors, what Android lists) the result is automatic; where only a person can tell
  * (colours, sound, vibration, light) they tap Passed or Failed. The summary can be shared as text.
+ * What the tests can and can't tell is in Settings › User guide › Hardware test (Guide.kt).
  */
 internal class HardwareScreen(host: MainActivity) : Screen(host) {
 
@@ -83,31 +84,24 @@ internal class HardwareScreen(host: MainActivity) : Screen(host) {
     private var torchId: String? = null
     private var pendingMic: Test? = null
 
-    private lateinit var score: TextView
-    private lateinit var scoreSub: TextView
-    private lateinit var shareBtn: TextView
+    /** One part of the ring per test: green passed, red failed, grey not run yet. */
+    private val results by lazy { HeroVisuals.ringBadge(ui, StatusHero.Surface.GLASS, strokeDp = 12f, figureSp = 19f) }
+    private val hero by lazy { StatusHero(ui, visual = results.view, layout = StatusHero.Layout.SIDE, surface = StatusHero.Surface.GLASS, visualDp = 108) }
     private lateinit var list: LinearLayout
 
+    // Laid out like Memory: a short status card, then the tests.
     override fun build(): View = ui.column {
         addView(ui.topBar("Hardware", host::goHome, R.drawable.ic_refresh, "Clear results") {
             tests.forEach { it.status = Status.NOT_RUN; it.detail = "" }
             render()
         }.first)
-        addView(ui.heroCard(18) {
-            score = ui.text(40f, color(R.color.ink), ui.regular) { letterSpacing = -0.03f }
-            addView(score)
-            scoreSub = ui.text(14f, color(R.color.ink), ui.medium) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-            addView(scoreSub, ui.lp(top = 6))
-            shareBtn = ui.pill("Share summary", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_arrow_right) { share() }
-            addView(shareBtn, ui.lp(top = 16))
-        }, ui.lp(top = 24))
+        addView(hero.view, ui.lp(top = 16))
+
+        addView(ui.section("Tests") {
+            addView(Guide.button(host, ui, "hardware"), ui.lp(w = WRAP_CONTENT))
+        }, ui.lp(top = 26))
         list = ui.card(color(R.color.surface), 6)
         addView(list, ui.lp(top = 12))
-        addView(ui.text(12f, color(R.color.ink_soft)) {
-            text = "Tap a test to run it. Results stay on this screen until you clear them or close the app; nothing is sent anywhere " +
-                "unless you share the summary. These are quick checks, not a repair-shop diagnosis."
-            setLineSpacing(ui.dp(2).toFloat(), 1f)
-        }, ui.lp(top = 14))
     }
 
     override fun onShow() = render()
@@ -145,13 +139,30 @@ internal class HardwareScreen(host: MainActivity) : Screen(host) {
         val fail = tests.count { it.status == Status.FAIL }
         val absent = tests.count { it.status == Status.ABSENT }
         val todo = tests.count { it.status == Status.NOT_RUN }
-        score.text = "$pass of ${tests.size - absent} passed"
-        scoreSub.text = listOfNotNull(
+        val present = tests.size - absent
+        hero.title.text = "$pass of $present passed"
+        hero.sub.text = listOfNotNull(
             if (fail > 0) "$fail failed" else null,
             if (todo > 0) "$todo not run yet" else null,
-            if (absent > 0) "$absent not present on this phone" else null,
+            if (absent > 0) "$absent not present" else null,
         ).joinToString(" · ").ifEmpty { "Every test passed." }
-        ui.setEnabled(shareBtn, todo < tests.size)
+        hero.detail(if (todo == tests.size) "Tap a test to run it" else "")
+        results.ring.segments = tests.map {
+            1f / tests.size to color(when (it.status) {
+                Status.PASS -> R.color.green_dot; Status.FAIL -> R.color.danger
+                Status.NOT_RUN -> R.color.chip; Status.ABSENT -> R.color.line
+            })
+        }
+        results.figure.text = "$pass/$present"
+        results.view.contentDescription = "$pass of $present tests passed"
+        val (label, dot) = when {
+            fail > 0 -> "Problems" to R.color.danger
+            todo == tests.size -> "Not run" to R.color.peach_dot
+            todo > 0 -> "In progress" to R.color.peach_dot
+            else -> "All passed" to R.color.good
+        }
+        hero.status(label, dot)
+        if (todo < tests.size) hero.action("Share", R.drawable.ic_arrow_up_right, "Share summary") { share() } else hero.hideAction()
 
         list.removeAllViews()
         for (t in tests) list.addView(ui.row {
@@ -189,7 +200,7 @@ internal class HardwareScreen(host: MainActivity) : Screen(host) {
         val text = buildString {
             append("Hardware test: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n")
             append(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())).append('\n')
-            append(score.text).append(". ").append(scoreSub.text).append("\n\n")
+            append(hero.title.text).append(". ").append(hero.sub.text).append("\n\n")
             for (t in tests) {
                 append("[${t.status.label}] ${t.title}")
                 if (t.detail.isNotEmpty()) append(": ${t.detail}")
@@ -498,8 +509,7 @@ internal class HardwareScreen(host: MainActivity) : Screen(host) {
             }
         }.getOrElse { finish(t, Status.FAIL, "Android's camera list couldn't be read: ${it.message}"); return }
         when {
-            cams.isNotEmpty() -> finish(t, Status.PASS, cams.joinToString(", ") +
-                ". As listed by Android (extra lenses can hide behind one entry); no photo was taken.")
+            cams.isNotEmpty() -> finish(t, Status.PASS, cams.joinToString(", "))
             declared -> finish(t, Status.FAIL, "The phone should have a camera, but Android lists none (camera access may be blocked)")
             else -> finish(t, Status.ABSENT, "Android lists no camera")
         }
@@ -532,8 +542,7 @@ internal class HardwareScreen(host: MainActivity) : Screen(host) {
         part("NFC", PackageManager.FEATURE_NFC) {
             NfcAdapter.getDefaultAdapter(host)?.let { a -> runCatching { onOff(a.isEnabled) }.getOrDefault("present (state not readable)") }
         }
-        finish(t, if (broken) Status.FAIL else Status.PASS,
-            parts.joinToString(" · ") + ". Presence and switches only; signal strength isn't tested.")
+        finish(t, if (broken) Status.FAIL else Status.PASS, parts.joinToString(" · "))
     }
 
     private fun fingerprintTest(t: Test) {
@@ -544,7 +553,7 @@ internal class HardwareScreen(host: MainActivity) : Screen(host) {
         )
         val also = if (others.isEmpty()) "" else " Also reported: ${others.joinToString()}."
         if (pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT))
-            finish(t, Status.PASS, "Android reports a fingerprint sensor. This only checks that it is there; try it on the lock screen.$also")
+            finish(t, Status.PASS, "Sensor present. Try it on the lock screen.$also")
         else finish(t, Status.ABSENT, "Android reports no fingerprint sensor.$also")
     }
 }

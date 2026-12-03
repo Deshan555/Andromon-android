@@ -43,15 +43,13 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
 
     // ----- the list page -----
     private lateinit var listPage: LinearLayout
-    private lateinit var setup: View
-    private lateinit var jobCard: View
-    private lateinit var batchCard: View
-    private lateinit var batchText: TextView
-    private lateinit var batchSub: TextView
-    private lateinit var updateAll: TextView
-    private lateinit var jobText: TextView
-    private lateinit var jobMeter: Meter
-    private lateinit var notice: TextView
+    /** The bag in a ring: the ring fills while the catalogue or an app downloads. */
+    private val bag by lazy { HeroVisuals.ringBadge(ui, StatusHero.Surface.HERO, strokeDp = 8f, iconRes = R.drawable.ic_bag, iconDp = 32) }
+    private val hero by lazy { StatusHero(ui, bar = true, visual = bag.view, layout = StatusHero.Layout.SIDE, visualDp = 84) }
+    /** "Update all" goes on to the next app when this one's download is cancelled. */
+    private lateinit var skip: TextView
+    /** Checks for new apps when the card's own button does something else (Update all). */
+    private lateinit var sync: View
     private lateinit var browse: LinearLayout
     private lateinit var search: EditText
     private lateinit var chips: Map<Tab, TextView>
@@ -61,7 +59,6 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
     private lateinit var sortPill: TextView
     private lateinit var list: LinearLayout
     private lateinit var more: TextView
-    private lateinit var foot: TextView
 
     private var tab = Tab.BROWSE
     private var category = "" // id; "" = all
@@ -81,8 +78,10 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
     private var loaded = false
     private var message: String? = null
     private var listScroll = 0
-    /** The apps with an update, from the last "On this phone" list: what "Update all" goes through. */
+    /** The apps with an update, from the last full "On this phone" list: what "Update all" goes through. */
     private var updatable: List<Fdroid.Item> = emptyList()
+    /** How many apps on this phone F-Droid has; -1 until counted. */
+    private var mine = -1
 
     // ----- the app page -----
     private lateinit var appPage: LinearLayout
@@ -94,43 +93,16 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
     private val iconPool = Executors.newFixedThreadPool(3) { r -> Thread(r, "fdroid-icons").apply { isDaemon = true } }
     private val reload = Runnable { load(true) }
 
+    // The list page is laid out like Memory: a short status card (catalogue, updates, downloads),
+    // then the apps. How F-Droid works here is in Settings › User guide › "fdroid".
     override fun build(): View = ui.column {
         listPage = ui.column {
-            addView(ui.topBar("F-Droid", host::goHome, R.drawable.ic_refresh, "Check for new apps") { refresh() }.first)
-            addView(ui.text(14f, color(R.color.ink_soft)) {
-                text = "Free and open-source apps from f-droid.org. Every download is checked against F-Droid's signed catalogue before it is installed."
-                setLineSpacing(ui.dp(3).toFloat(), 1f)
-            }, ui.lp(top = 10))
-            setup = ui.glassCard(16) {
-                addView(ui.text(16f, color(R.color.ink), ui.medium) { text = "Get the catalogue" })
-                addView(ui.text(13f, color(R.color.ink_soft)) {
-                    text = "The list of apps is downloaded from f-droid.org and kept on this phone. It is a large download, so Wi‑Fi is best."
-                    setLineSpacing(ui.dp(2).toFloat(), 1f)
-                }, ui.lp(top = 4))
-                addView(ui.pill("Download", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_down) { refresh() }, ui.lp(top = 14))
-            }
-            addView(setup, ui.lp(top = 16))
-            batchCard = ui.glassCard(16) {
-                batchText = ui.text(16f, color(R.color.ink), ui.medium)
-                addView(batchText)
-                batchSub = ui.text(13f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-                addView(batchSub, ui.lp(top = 4))
-                addView(ui.pill("Stop", color(R.color.glass_strong), color(R.color.ink)) { Fdroid.stopUpdates() },
-                    ui.lp(w = WRAP_CONTENT, top = 14))
-            }
-            addView(batchCard, ui.lp(top = 16))
-            jobCard = ui.glassCard(16) {
-                jobText = ui.text(14f, color(R.color.ink), ui.medium)
-                addView(jobText)
-                jobMeter = Meter(context).apply { colors(color(R.color.glass_strong), color(R.color.ink)) }
-                addView(jobMeter, ui.lp(h = ui.dp(8), top = 12))
-                addView(ui.pill("Cancel", color(R.color.glass_strong), color(R.color.ink)) { Fdroid.cancel() }, ui.lp(w = WRAP_CONTENT, top = 14))
-            }
-            addView(jobCard, ui.lp(top = 16))
-            notice = ui.text(13f, color(R.color.ink)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-            addView(notice, ui.lp(top = 14))
+            addView(ui.topBar("F-Droid", host::goHome).first)
+            addView(hero.view, ui.lp(top = 16))
+            skip = ui.smallPill("Skip this app") { Fdroid.cancel() }.apply { visibility = View.GONE }
+            hero.extra.addView(skip, ui.lp(w = WRAP_CONTENT, top = 12))
             browse = ui.column { buildBrowse() }
-            addView(browse, ui.lp(top = 16))
+            addView(browse, ui.lp(top = 26))
         }
         appPage = ui.column { visibility = View.GONE }
         addView(listPage)
@@ -138,6 +110,11 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
     }
 
     private fun LinearLayout.buildBrowse() {
+        addView(ui.section("Apps") {
+            addView(Guide.button(host, ui, "fdroid"), ui.lp(w = WRAP_CONTENT))
+            sync = ui.circleButton(R.drawable.ic_refresh, "Check for new apps", 36) { refresh() }
+            addView(sync, ui.lp(w = WRAP_CONTENT, start = 8))
+        })
         search = EditText(context).apply {
             hint = "Search apps"
             textSize = 15f
@@ -155,18 +132,13 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
             })
             setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
         }
-        addView(search)
+        addView(search, ui.lp(top = 12))
         addView(ui.row {
             chips = Tab.values().associateWith { t ->
                 ui.pill(t.label, 0, 0) { if (tab != t) { tab = t; renderChips(); load(true) } }.apply { textSize = 14f; minHeight = ui.dp(38) }
             }
             chips.values.forEachIndexed { i, chip -> addView(chip, ui.lp(w = 0, weight = 1f, start = if (i == 0) 0 else 8)) }
         }, ui.lp(top = 14))
-        count = ui.text(22f, color(R.color.ink), ui.light) { text = "–"; letterSpacing = -0.02f }
-        addView(count, ui.lp(top = 18))
-        updateAll = ui.pill("Update all", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_down) { startUpdateAll() }
-            .apply { visibility = View.GONE }
-        addView(updateAll, ui.lp(w = WRAP_CONTENT, top = 12))
         filters = ui.row {
             categoryPill = ui.pill("", color(R.color.surface), color(R.color.ink), R.drawable.ic_expand) { pickCategory() }
                 .apply { textSize = 13f; minHeight = ui.dp(36); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
@@ -176,14 +148,14 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
             addView(sortPill, ui.lp(w = 0, weight = 1f, start = 8))
         }
         addView(filters, ui.lp(top = 12))
+        count = ui.text(13f, color(R.color.ink_soft)) { text = "–" }
+        addView(count, ui.lp(top = 14))
         list = ui.column()
         addView(list, ui.lp(top = 4))
         more = ui.pill("Show more", color(R.color.surface), color(R.color.ink), R.drawable.ic_down) { load(false) }
         addView(more, ui.lp(top = 14))
-        foot = ui.text(12f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(foot, ui.lp(top = 22))
         addView(ui.pill("Remove the catalogue", color(R.color.glass_strong), color(R.color.ink), R.drawable.ic_trash) { confirmClear() }
-            .apply { textSize = 13f; minHeight = ui.dp(36) }, ui.lp(w = WRAP_CONTENT, top = 12))
+            .apply { textSize = 13f; minHeight = ui.dp(36) }, ui.lp(w = WRAP_CONTENT, top = 22))
     }
 
     // ---------- lifecycle ----------
@@ -192,6 +164,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
         Fdroid.listener = ::onEvent
         Fdroid.dropStaleInstall(host)
         render()
+        countUpdates()
         if (app != null) reloadApp()
         else if (!loaded && Fdroid.status(host) != null) load(true)
     }
@@ -215,10 +188,11 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
 
     private fun onEvent(e: Fdroid.Event) {
         when (e) {
-            is Fdroid.Event.Progress -> { renderJob(); renderBatch(); renderAppAction() }
+            is Fdroid.Event.Progress -> { renderHero(); renderAppAction() }
             is Fdroid.Event.CatalogueDone -> {
                 message = if (e.changed) null else "The catalogue is already up to date."
                 render()
+                countUpdates()
                 if (e.changed || !loaded) load(true)
             }
             is Fdroid.Event.Failed -> {
@@ -231,6 +205,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
                 loaded = false
                 if (e.pkg == app?.app?.pkg) { appMessage = if (e.ok) null else e.message; reloadApp() }
                 else { if (!e.ok) message = e.message; render(); if (app == null) load(true) }
+                countUpdates()
             }
             is Fdroid.Event.UpdatesDone -> {
                 message = when {
@@ -240,6 +215,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
                 }
                 loaded = false
                 render()
+                countUpdates()
                 if (app == null) load(true)
             }
         }
@@ -255,35 +231,75 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
 
     private fun render() {
         val st = Fdroid.status(host)
-        val j = Fdroid.job
-        setup.visibility = if (st == null && j?.pkg != null || st == null && j == null) View.VISIBLE else View.GONE
         browse.visibility = if (st != null) View.VISIBLE else View.GONE
-        notice.text = message.orEmpty()
-        notice.visibility = if (message == null) View.GONE else View.VISIBLE
         if (st != null) {
-            foot.text = "Catalogue from ${dates.format(Date(st.timestamp))} · %,d apps".format(st.apps) +
-                (if (st.fetchedAt > 0) " · checked ${ago(st.fetchedAt)}" else "") + "\nTap the refresh button to look for new apps and updates."
             ui.setLabel(categoryPill, st.categories.firstOrNull { it.first == category }?.second ?: "All categories")
             ui.setLabel(sortPill, sortNow(search.text.toString().trim()).label)
             renderChips()
         }
-        renderJob()
-        renderBatch()
+        renderHero()
         renderAppAction()
     }
 
-    /** "Update all": the button on the "On this phone" tab, and the progress while it runs. */
-    private fun renderBatch() {
+    /** Counts the apps on this phone that F-Droid has, and those with an update, for the status card. */
+    private fun countUpdates() {
+        if (Fdroid.status(host) == null) { mine = -1; updatable = emptyList(); renderHero(); return }
+        background({ Fdroid.onPhone(host) }) { r ->
+            val items = r.getOrNull() ?: return@background
+            mine = items.size
+            updatable = items.filter { it.canUpdate }
+            renderHero()
+        }
+    }
+
+    /**
+     * The status card: the catalogue and its updates, or what is running (the catalogue's
+     * download, an app's, "Update all"), with its one button for what fits now.
+     */
+    private fun renderHero() {
+        val st = Fdroid.status(host)
+        val j = Fdroid.job
         val b = Fdroid.batch
-        updateAll.visibility = if (tab == Tab.MINE && b == null && updatable.isNotEmpty()) View.VISIBLE else View.GONE
-        ui.setEnabled(updateAll, Fdroid.job == null && Fdroid.installing == null)
-        batchCard.visibility = if (b == null) View.GONE else View.VISIBLE
-        val item = b?.current ?: return
-        batchText.text = if (b.stopping) "Stopping after ${item.app.name}…" else "Updating ${b.index + 1} of ${b.items.size}…"
-        batchSub.text = item.app.name + when {
-            Fdroid.installing?.first == item.app.pkg -> " · confirm the update in Android's prompt"
-            else -> ""
-        } + "\nAndroid asks before each app is updated. Cancelling one goes on with the next."
+        val updates = updatable.size
+        when {
+            b != null -> hero.status("Updating", R.color.peach_dot)
+            j != null && j.pkg == null -> hero.status("Syncing", R.color.peach_dot)
+            j != null -> hero.status("Downloading", R.color.peach_dot)
+            st == null -> hero.status("Not set up", R.color.peach_dot)
+            updates > 0 -> hero.status(plural(updates, "update"), R.color.peach_dot)
+            else -> hero.status("Up to date", R.color.good)
+        }
+        if (st == null) {
+            hero.title.text = "No catalogue"
+            hero.sub.text = "Download F-Droid's list of apps. Wi‑Fi is best."
+        } else {
+            hero.title.text = plural(st.apps, "app")
+            hero.sub.text = "Catalogue from ${dates.format(Date(st.timestamp))}" + (if (st.fetchedAt > 0) " · checked ${ago(st.fetchedAt)}" else "")
+        }
+        val item = b?.current
+        hero.detail(listOfNotNull(
+            if (b == null || item == null) null
+            else if (b.stopping) "Stopping after ${item.app.name}…" else "Updating ${b.index + 1} of ${b.items.size}: ${item.app.name}",
+            item?.takeIf { Fdroid.installing?.first == it.app.pkg }?.let { "Confirm the update in Android's prompt" },
+            j?.let(::jobLine),
+            if (b == null && j == null && mine >= 0) plural(mine, "app") + " on this phone from F-Droid" else null,
+        ).joinToString("\n"))
+        hero.meter?.visibility = if (j == null) View.GONE else View.VISIBLE
+        if (j != null) hero.meter?.fraction = jobFraction(j)
+        bag.ring.fraction = when { j != null -> jobFraction(j); st == null -> 0f; else -> 1f }
+        skip.visibility = if (b != null && j != null && j.pkg == item?.app?.pkg && j.phase == Fdroid.Phase.DOWNLOAD) View.VISIBLE else View.GONE
+        var canSync = true
+        var enabled = true
+        when {
+            b != null -> hero.action("Stop", R.drawable.ic_close, "Stop updating") { Fdroid.stopUpdates() }
+            j != null -> hero.action("Cancel", R.drawable.ic_close, "Cancel the download") { Fdroid.cancel() }
+            st == null -> hero.action("Download", R.drawable.ic_down, "Download the catalogue") { refresh() }
+            updates > 0 -> { hero.action("Update all", R.drawable.ic_down) { startUpdateAll() }; enabled = Fdroid.installing == null }
+            else -> { hero.action("Refresh", R.drawable.ic_refresh, "Check for new apps") { refresh() }; canSync = false }
+        }
+        ui.setEnabled(hero.actionPill, enabled)
+        if (::sync.isInitialized) sync.visibility = if (canSync) View.VISIBLE else View.GONE
+        hero.say(message.orEmpty())
     }
 
     private fun startUpdateAll() {
@@ -296,8 +312,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
     private fun mayInstall(button: String): Boolean {
         if (host.packageManager.canRequestPackageInstalls()) return true
         UiRows(host, ui).message("Allow installing apps",
-            "Android asks once before Andromon Companion may install apps. Turn on “Allow from this source” on the next page, " +
-                "then come back and tap $button again.", "Open settings") {
+            "Turn on “Allow from this source” on the next page, then come back and tap $button again.", "Open settings") {
             runCatching { host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}"))) }
         }
         return false
@@ -311,7 +326,6 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
             }
         }
         filters.visibility = if (tab == Tab.BROWSE) View.VISIBLE else View.GONE
-        renderBatch()
     }
 
     private fun jobLine(j: Fdroid.Job): String {
@@ -329,14 +343,6 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
     }
 
     private fun jobFraction(j: Fdroid.Job) = if (j.phase != Fdroid.Phase.DOWNLOAD) 1f else if (j.total > 0) j.done.toFloat() / j.total else 0f
-
-    private fun renderJob() {
-        val j = Fdroid.job
-        jobCard.visibility = if (j == null) View.GONE else View.VISIBLE
-        if (j == null) return
-        jobText.text = jobLine(j)
-        jobMeter.fraction = jobFraction(j)
-    }
 
     private fun pickCategory() {
         val st = Fdroid.status(host) ?: return
@@ -397,7 +403,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
             if (page == null) {
                 count.text = "–"
                 more.visibility = View.GONE
-                list.addView(note(r.exceptionOrNull()?.let { (it as? Fdroid.Problem)?.message } ?: "Couldn't read the catalogue. Tap the refresh button to download it again."), ui.lp(top = 8))
+                list.addView(note(r.exceptionOrNull()?.let { (it as? Fdroid.Problem)?.message } ?: "Couldn't read the catalogue. Tap Refresh to download it again."), ui.lp(top = 8))
                 return@background
             }
             total = page.total
@@ -405,8 +411,8 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
             for (item in page.items) list.addView(row(item, my), ui.lp(top = 8))
             val updates = page.items.count { it.canUpdate }
             // Only a list without a search word has every update in it.
-            if (t == Tab.MINE) updatable = if (q.isEmpty()) page.items.filter { it.canUpdate } else updatable
-            renderBatch()
+            if (t == Tab.MINE && q.isEmpty()) { updatable = page.items.filter { it.canUpdate }; mine = page.items.size }
+            renderHero()
             count.text = when {
                 t == Tab.MINE -> plural(total, "app") + " from F-Droid" + if (updates > 0) " · " + plural(updates, "update") else ""
                 else -> plural(total, "app")
@@ -597,7 +603,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
         if (v != null) {
             appPage.addView(ui.section("Permissions"), ui.lp(top = 26))
             appPage.addView(ui.glassCard(16) {
-                if (v.perms.isEmpty()) addView(ui.text(14f, color(R.color.ink)) { text = "This app asks for no permissions." })
+                if (v.perms.isEmpty()) addView(ui.text(14f, color(R.color.ink)) { text = "None" })
                 else collapsible(v.perms.map(::permName).distinct().joinToString("\n") { "• $it" }, 6)
             }, ui.lp(top = 12))
         }
@@ -684,14 +690,14 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
             }, ui.lp(top = if (box.childCount == 0) 0 else 10))
         }
         when {
-            waiting -> line("Waiting for Android's install prompt. Answer it to go on.")
-            j != null -> line("Another download is running. Wait for it to finish.")
+            waiting -> line("Answer Android's install prompt to go on.")
+            j != null -> line("Another download is running.")
         }
         when {
             inst == null && v == null -> line(item.why.ifEmpty { "F-Droid has no version for this phone." } + ".")
-            inst != null && !item.sameSigner -> line("Version ${inst.versionName} on this phone comes from somewhere else, so F-Droid's can't replace it. " +
-                "To switch to F-Droid's, uninstall it first. That also removes the app's data.")
-            inst != null && !item.canUpdate -> line("Version ${inst.versionName} is installed and up to date.")
+            inst != null && !item.sameSigner -> line("Version ${inst.versionName} is from elsewhere, so F-Droid's can't replace it. " +
+                "Uninstall it first (this removes its data).")
+            inst != null && !item.canUpdate -> line("Version ${inst.versionName} · up to date")
             inst != null && v != null -> line("Version ${inst.versionName} is installed.")
         }
         appMessage?.let { box.addView(ui.text(13f, color(R.color.danger), ui.medium) { text = it; setLineSpacing(ui.dp(2).toFloat(), 1f) }, ui.lp(top = 10)) }
@@ -700,7 +706,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
     private fun startInstall(item: Fdroid.Item, v: Fdroid.Version) {
         if (!mayInstall(if (item.installed == null) "Install" else "Update")) return
         appMessage = if (Fdroid.install(host, item.app, v)) null else "Another download is running. Wait for it to finish."
-        renderJob()
+        renderHero()
         renderAppAction()
     }
 
@@ -724,7 +730,7 @@ internal class FdroidScreen(host: MainActivity) : Screen(host) {
                     why.isNotEmpty() -> { appMessage = "Version ${v.name} can't be installed: ${why.replaceFirstChar { it.lowercase() }}."; renderAppAction() }
                     inst != null && v.code == inst.code -> {}
                     inst != null && v.code < inst.code -> {
-                        appMessage = "Android can't go back to an older version over a newer one. Uninstall the app first, then pick the version again."
+                        appMessage = "Android can't install an older version over a newer one. Uninstall first, then pick it again."
                         renderAppAction()
                     }
                     Fdroid.job != null || Fdroid.installing != null -> {}

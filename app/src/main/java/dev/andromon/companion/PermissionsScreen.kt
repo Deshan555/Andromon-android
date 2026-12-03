@@ -212,6 +212,7 @@ internal object PermissionAudit {
 /**
  * Permission audit: per sensitive permission, the apps that have it and the apps that only asked.
  * Tapping an app opens Android's own "App info" page, where the permission can be changed.
+ * The explanations are in Settings › User guide › App permissions (Guide.kt).
  */
 internal class PermissionsScreen(host: MainActivity) : Screen(host) {
 
@@ -219,7 +220,16 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
     override val navIcon = R.drawable.ic_key
     override val navColor = R.color.bg
 
-    private companion object { const val MAX_ROWS = 200 }
+    private companion object {
+        const val MAX_ROWS = 200
+        /** Special access worth naming in the summary card, with its short name there. */
+        val SPECIAL = linkedMapOf(
+            "Accessibility services" to "accessibility",
+            "Notification access" to "notification access",
+            "Device admin" to "device admin",
+            "All files access" to "all files",
+        )
+    }
 
     private enum class Filter(val label: String) { USER("User apps"), SYSTEM("System"), ALL("All") }
 
@@ -228,22 +238,35 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
     private var open: PermissionAudit.Group? = null
     private var loaded = false
     private var loading = false
+    private var failed = false
+    /** False when Android hides some apps from this one, so the lists may be incomplete. */
+    private var seesAll = true
     private val icons = HashMap<String, Drawable?>()
     /** Per open group: package -> how long ago it used the permission (null = nothing on record). */
     private var lastUse: Map<String, Long?>? = null
     private var lastUseNote = ""
 
+    /** A tile per sensitive permission: how many apps hold it; tapping one opens it. */
+    private val perms by lazy { HeroVisuals.PermTiles(ui, StatusHero.Surface.GLASS) }
+    private val hero by lazy { StatusHero(ui, visual = perms.view, surface = StatusHero.Surface.GLASS, visualDp = 0) }
+    private lateinit var heading: TextView
     private lateinit var chips: Map<Filter, TextView>
     private lateinit var body: LinearLayout
 
     override fun build(): View = ui.column {
         addView(ui.topBar("Permissions", { if (!onBack()) host.goHome() }, R.drawable.ic_refresh, "Check again") { load() }.first)
+        addView(hero.view, ui.lp(top = 16))
+        val head = ui.section("Permissions") {
+            addView(Guide.button(host, ui, "permissions"), ui.lp(w = WRAP_CONTENT, start = 8))
+        }
+        heading = head.getChildAt(0) as TextView
+        addView(head, ui.lp(top = 26))
         addView(ui.row {
             chips = Filter.values().associateWith { f -> ui.pill(f.label, 0, 0).apply { textSize = 14f; minHeight = ui.dp(38) } }
             chips.values.forEachIndexed { i, chip -> addView(chip, ui.lp(w = 0, weight = 1f, start = if (i == 0) 0 else 8)) }
-        }, ui.lp(top = 18))
+        }, ui.lp(top = 12))
         body = ui.column()
-        addView(body, ui.lp(top = 14))
+        addView(body)
     }
 
     override fun onShow() {
@@ -263,16 +286,20 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
         if (loading) return
         loading = true
         if (!loaded) render()
-        background({ PermissionAudit.load(host) }) { r ->
+        background({ PermissionAudit.load(host) to PermissionAudit.seesAllApps(host) }) { r ->
             loading = false
             loaded = true
-            r.onSuccess { g ->
+            r.onSuccess { (g, all) ->
+                failed = false
                 groups = g
+                seesAll = all
                 open = open?.let { o -> g.firstOrNull { it.title == o.title } }
                 render()
             }.onFailure {
+                failed = true
+                showHero()
                 body.removeAllViews()
-                body.addView(note("Couldn't read the app list: ${it.message ?: it.javaClass.simpleName}"))
+                body.addView(note("Couldn't read the app list: ${it.message ?: it.javaClass.simpleName}"), ui.lp(top = 12))
             }
         }
     }
@@ -289,10 +316,52 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
                 open?.let(::loadDetails) // icons and last use for the rows now shown
             }
         }
+        showHero()
         body.removeAllViews()
-        if (!loaded) { body.addView(ui.glassCard(6) { addView(ui.skeletonList(8, 40)) }); return }
+        if (!loaded) { body.addView(ui.glassCard(6) { addView(ui.skeletonList(8, 40)) }, ui.lp(top = 12)); return }
         val g = open
         if (g == null) renderOverview() else renderGroup(g)
+    }
+
+    /**
+     * Overview: how many apps (of the filter's kind) are allowed at least one sensitive permission,
+     * and the special access most worth knowing about. One permission: its counts and what it allows.
+     */
+    private fun showHero() {
+        when {
+            failed -> hero.status("Error", R.color.danger)
+            !loaded -> hero.status("Checking…", R.color.peach_dot)
+            !seesAll -> hero.status("Partial list", R.color.peach_dot)
+            else -> hero.status("Checked", R.color.good)
+        }
+        val g = open
+        if (g != null) {
+            heading.text = "Apps"
+            val holders = shown(g)
+            val on = holders.count { it.granted == true }
+            val off = holders.count { it.granted == false }
+            hero.title.text = g.title
+            hero.sub.text = "$on allowed" + if (off > 0) " · $off only asked" else ""
+            hero.detail(g.about)
+            hero.action("All permissions", R.drawable.ic_back) { onBack() }
+            perms.set(emptyList())
+            return
+        }
+        heading.text = "Permissions"
+        hero.hideAction()
+        if (!loaded || failed) { hero.title.text = "–"; hero.sub.text = ""; hero.detail(""); perms.set(emptyList()); return }
+        perms.set(groups.take(8).map { g ->
+            HeroVisuals.PermTiles.Item(g.icon, g.title, shown(g).count { it.granted == true }) { openGroup(g) }
+        })
+        val allowed = groups.flatMap { g -> shown(g).filter { it.granted == true }.map { it.pkg } }.toSet()
+        hero.title.text = if (allowed.size == 1) "1 app" else "${allowed.size} apps"
+        hero.sub.text = "have sensitive access · " + when (filter) {
+            Filter.USER -> "user apps"; Filter.SYSTEM -> "system apps"; Filter.ALL -> "all apps"
+        }
+        hero.detail(groups.mapNotNull { g ->
+            val short = SPECIAL[g.title] ?: return@mapNotNull null
+            shown(g).count { it.granted == true }.takeIf { it > 0 }?.let { "$it $short" }
+        }.joinToString(" · "))
     }
 
     private fun note(t: String) = ui.text(13f, color(R.color.ink_soft)) {
@@ -304,8 +373,7 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
     // ---------- overview ----------
 
     private fun renderOverview() {
-        if (!PermissionAudit.seesAllApps(host)) body.addView(note(
-            "This app isn't allowed to see every installed app on this phone, so the lists below may be incomplete."))
+        if (!seesAll) body.addView(note("Some apps are hidden from Andromon, so the lists may be incomplete."), ui.lp(top = 12))
         body.addView(ui.glassCard(6) {
             for (g in groups) {
                 val holders = shown(g)
@@ -321,8 +389,8 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
                         addView(ui.text(12f, color(R.color.ink_soft)) {
                             text = listOfNotNull(
                                 if (off > 0) "$off only asked" else null,
-                                if (unknown > 0) "$unknown ask for it (state not readable)" else null,
-                            ).joinToString(" · ").ifEmpty { if (on == 0) "No apps" else "Nothing else asked" }
+                                if (unknown > 0) "$unknown unknown" else null,
+                            ).joinToString(" · ").ifEmpty { if (on == 0) "No apps" else "All allowed" }
                         }, ui.lp(top = 3))
                     }, ui.lp(w = 0, weight = 1f, start = 12))
                     addView(ui.text(20f, color(R.color.ink), ui.regular) { text = "$on" }, ui.lp(w = WRAP_CONTENT, start = 8))
@@ -331,9 +399,7 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
                     setOnClickListener { openGroup(g) }
                 })
             }
-        })
-        body.addView(note("The number is how many apps are allowed right now. System apps are part of Android or the phone maker's " +
-            "software; switch to System or All to include them. This lists what Android reports. It can't tell whether an app misuses a permission."))
+        }, ui.lp(top = 12))
     }
 
     // ---------- one group ----------
@@ -362,14 +428,12 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
             val use = r.getOrNull()
             if (use != null) {
                 lastUse = use.getOrNull()
+                // Where last use comes from, and how to turn on full access: Settings › User guide.
                 lastUseNote = when (val e = use.exceptionOrNull()) {
-                    null -> "Last use comes from Android's app-ops record (appops get, through Shizuku or the Andromon helper). Android only " +
-                        "keeps the most recent use, and not forever."
-                    is ShellHelperClient.Unavailable -> "When each app last used this isn't shown: apps can't read that. It appears " +
-                        "with privileged access. " + Privileged.HOW_TO
-                    is PermissionAudit.OldHelper -> "Last-use times need a newer helper: turn it off and on again in Andromon " +
-                        "(Shizuku › Phone RAM manager), or use Shizuku (Settings › Privileged access)."
-                    else -> "Last-use times couldn't be read: ${e.message}"
+                    null -> ""
+                    is ShellHelperClient.Unavailable -> "Last use needs full access (Settings › Privileged access)."
+                    is PermissionAudit.OldHelper -> "Last use needs a newer helper: turn it off and on in Andromon, or use Shizuku."
+                    else -> "Couldn't read last use: ${e.message}"
                 }
             }
             render()
@@ -378,32 +442,22 @@ internal class PermissionsScreen(host: MainActivity) : Screen(host) {
 
     private fun renderGroup(g: PermissionAudit.Group) {
         val holders = shown(g).sortedWith(compareBy<PermissionAudit.Holder> { it.system }.thenBy { it.label.lowercase() })
-        body.addView(ui.glassCard(16) {
-            addView(ui.row {
-                addView(ui.chipIcon(g.icon))
-                addView(ui.column {
-                    addView(ui.text(18f, color(R.color.ink), ui.medium) { text = g.title })
-                    addView(ui.text(13f, color(R.color.ink_soft)) { text = g.about; setLineSpacing(ui.dp(2).toFloat(), 1f) }, ui.lp(top = 3))
-                }, ui.lp(w = 0, weight = 1f, start = 12))
-            })
-            addView(ui.pill("All permissions", color(R.color.glass_strong), color(R.color.ink), R.drawable.ic_back) { onBack() }
-                .apply { textSize = 13f; minHeight = ui.dp(36) }, ui.lp(w = WRAP_CONTENT, top = 12))
-        })
-        if (lastUseNote.isNotEmpty()) body.addView(note(lastUseNote), ui.lp(top = 6))
+        if (lastUseNote.isNotEmpty()) body.addView(note(lastUseNote), ui.lp(top = 12))
 
+        var first = true
         fun section(title: String, list: List<PermissionAudit.Holder>, empty: String?) {
             if (list.isEmpty() && empty == null) return
-            body.addView(ui.section("$title (${list.size})"), ui.lp(top = 20))
-            if (list.isEmpty()) { body.addView(note(empty!!), ui.lp(top = 6)); return }
+            body.addView(ui.text(15f, color(R.color.ink), ui.medium) { text = "$title (${list.size})" }, ui.lp(top = if (first) 14 else 20))
+            first = false
+            if (list.isEmpty()) { body.addView(note(empty!!), ui.lp(top = 4)); return }
             body.addView(ui.card(color(R.color.surface), 6) {
                 for (h in list.take(MAX_ROWS)) addView(appRow(h))
                 if (list.size > MAX_ROWS) addView(note("+ ${list.size - MAX_ROWS} more not listed"))
             }, ui.lp(top = 10))
         }
-        section("Allowed", holders.filter { it.granted == true }, "None among the apps shown.")
-        section("Asked for, not allowed", holders.filter { it.granted == false }, null)
-        section("Ask for it, state not readable", holders.filter { it.granted == null }, null)
-        body.addView(note("Tap an app to open its App info page in Android's Settings, where you can change this."), ui.lp(top = 10))
+        section("Allowed", holders.filter { it.granted == true }, "None")
+        section("Asked, not allowed", holders.filter { it.granted == false }, null)
+        section("State unknown", holders.filter { it.granted == null }, null)
     }
 
     private fun appRow(h: PermissionAudit.Holder) = ui.row {
