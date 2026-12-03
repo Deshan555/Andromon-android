@@ -14,7 +14,6 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
@@ -28,6 +27,10 @@ import java.io.File
  * Seeing and stopping other apps needs shell or root rights, which [ShellHelper] provides once
  * Andromon (PC) or `su` has started it. Without it the screen explains how to turn it on, and on
  * Android 13 and older still offers the old "Boost" (killBackgroundProcesses).
+ *
+ * Laid out as a dashboard: a soft lime card (like Transfer) with the RAM ring, the main button (Free memory / Boost)
+ * and a strip of figures, then the chart, the figures in full, and the running apps (the RAM
+ * manager, or how to turn it on), one under the other.
  */
 internal class MemoryScreen(host: MainActivity) : Screen(host) {
 
@@ -52,13 +55,24 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
         }
     }
 
-    private lateinit var ring: Ring
-    private lateinit var pct: TextView
-    private lateinit var big: TextView
-    private lateinit var status: TextView
+    /** RAM in use as a ring, its figure inside, beside the words. */
+    private val ram by lazy { HeroVisuals.ringBadge(ui, StatusHero.Surface.HERO, strokeDp = 11f, figureSp = 20f) }
+    private val hero by lazy { StatusHero(ui, visual = ram.view, layout = StatusHero.Layout.SIDE, surface = StatusHero.Surface.HERO, visualDp = 104).also { softCard(ui, it) } }
     private lateinit var chart: LineChart
-    private lateinit var available: Ui.Stat
-    private lateinit var swap: Ui.Stat
+    /** The card's main button: Free memory, Boost, or Set up full access. */
+    private lateinit var mainButton: TextView
+    /** Free, average and peak over the last minute, swap in use. */
+    private lateinit var strip: List<TextView>
+    private lateinit var overview: LinearLayout
+    private lateinit var appsTab: LinearLayout
+    private lateinit var appsCount: TextView
+    // Overview › Details
+    private lateinit var dTotal: TextView
+    private lateinit var dAvail: TextView
+    private lateinit var dUsed: TextView
+    private lateinit var dThreshold: TextView
+    private lateinit var dSwap: TextView
+    private lateinit var dLow: TextView
 
     // RAM manager
     /** The running helper (protocol version, runs as root), or null when it isn't running. */
@@ -71,7 +85,6 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
     private var running: List<RunningApp> = emptyList()
     private var showSystem = false
     private lateinit var manager: LinearLayout
-    private lateinit var freeBtn: TextView
     private lateinit var chipApps: TextView
     private lateinit var chipAll: TextView
     private lateinit var appsNote: TextView
@@ -79,87 +92,97 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
     private lateinit var unlock: LinearLayout
     private lateinit var unlockNote: TextView
     private var rootBtn: TextView? = null
-    private var boost: TextView? = null
-    private lateinit var insight: TextView
 
+    // The explanations are in Settings › User guide › Running apps and freeing memory (Guide.kt).
     override fun build(): View = ui.column {
         addView(ui.topBar("Memory", host::goHome).first)
+        addView(hero.view, ui.lp(top = 16))
+        mainButton = dashButton(ui, "Boost", R.drawable.ic_bolt) {}
+        hero.extra.addView(mainButton, ui.lp(top = 16))
+        val (stripRow, values) = figureStrip(ui, listOf("Free", "Average", "Peak", "Swap"))
+        strip = values
+        hero.extra.addView(stripRow, ui.lp(top = 16))
+        refreshAction()
 
-        // "Your Progress" style: big percentage on the left, ring on the right.
-        addView(ui.heroCard(18) {
-            addView(ui.row {
-                addView(ui.column {
-                    addView(ui.row {
-                        addView(ui.chipIcon(R.drawable.ic_memory))
-                        addView(ui.text(15f, color(R.color.ink), ui.medium) { text = "RAM" }, ui.lp(w = WRAP_CONTENT, start = 10))
-                    })
-                    pct = ui.text(50f, color(R.color.ink), ui.regular) { text = "–"; letterSpacing = -0.03f }
-                    addView(pct, ui.lp(top = 14))
-                    big = ui.text(14f, color(R.color.ink), ui.medium)
-                    addView(big, ui.lp(top = 6))
-                }, ui.lp(w = 0, weight = 1f))
-                addView(FrameLayout(context).apply {
-                    ring = Ring(context).apply {
-                        strokeDp = 16f
-                        colors(color(R.color.glass_strong), color(R.color.ink), color(R.color.ink))
-                    }
-                    addView(ring, FrameLayout.LayoutParams(-1, -1))
-                    addView(ui.iconView(R.drawable.ic_memory, color(R.color.ink)),
-                        FrameLayout.LayoutParams(ui.dp(30), ui.dp(30), Gravity.CENTER))
-                }, ui.lp(w = ui.dp(118), h = ui.dp(118), start = 8))
+        overview = ui.column {
+            addView(ui.glassCard(16) {
+                addView(ui.row {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(ui.text(17f, color(R.color.ink), ui.medium) { text = "Last minute" }, ui.lp(w = 0, weight = 1f))
+                    addView(View(context).apply { background = ui.circle(color(R.color.green_dot)) }, ui.lp(w = ui.dp(8), h = ui.dp(8)))
+                    addView(ui.text(13f, color(R.color.ink_soft)) { text = "Live" }, ui.lp(w = WRAP_CONTENT, start = 6))
+                })
+                chart = LineChart(context).apply {
+                    minSpan = 6f; fill = true
+                    marker = color(R.color.marker)
+                    colors(color(R.color.chart), color(R.color.glass_strong), color(R.color.surface))
+                }
+                addView(chart, ui.lp(h = ui.dp(130), top = 12))
+                addView(ui.row {
+                    addView(ui.text(12f, color(R.color.ink_soft)) { text = "1 min ago" }, ui.lp(w = 0, weight = 1f))
+                    addView(ui.text(12f, color(R.color.ink_soft)) { text = "now" }, ui.lp(w = WRAP_CONTENT))
+                }, ui.lp(top = 6))
             })
-            status = ui.text(14f, color(R.color.ink), ui.medium) // "Normal · plenty of free memory": plain words, not a badge
-            addView(status, ui.lp(top = 14))
-        }, ui.lp(top = 24))
+            addView(ui.glassCard(16) {
+                addView(ui.text(17f, color(R.color.ink), ui.medium) { text = "Details" })
+                fun kv(label: String): TextView { val (r, v) = ui.keyValue(label); addView(r, ui.lp(top = 12)); return v }
+                dTotal = kv("Usable total")
+                dAvail = kv("Available")
+                dUsed = kv("In use")
+                dThreshold = kv("Android closes apps below")
+                dSwap = kv("Swap (zRAM)")
+                dLow = kv("Running low")
+            }, ui.lp(top = 12))
+        }
+        addView(overview, ui.lp(top = 16))
 
-        addView(ui.row {
-            available = ui.stat(color(R.color.glass), R.drawable.ic_check_circle, "Available")
-            swap = ui.stat(color(R.color.glass), R.drawable.ic_swap, "Swap used")
-            addView(available.box, ui.lp(w = 0, weight = 1f))
-            addView(swap.box, ui.lp(w = 0, weight = 1f, start = 12))
-        }, ui.lp(top = 12))
-
-        addView(ui.section("Last minute") {
-            addView(ui.text(13f, color(R.color.ink_soft)) { text = "% in use ›" }, ui.lp(w = WRAP_CONTENT))
-        }, ui.lp(top = 26))
-        addView(ui.glassCard(16) {
-            chart = LineChart(context).apply {
-                minSpan = 6f; fill = true
-                marker = color(R.color.marker)
-                colors(color(R.color.chart), color(R.color.glass_strong), color(R.color.surface))
-            }
-            addView(chart, ui.lp(h = ui.dp(130)))
+        appsTab = ui.column {
             addView(ui.row {
-                addView(ui.text(12f, color(R.color.ink_soft)) { text = "1 min ago" }, ui.lp(w = 0, weight = 1f))
-                addView(ui.text(12f, color(R.color.ink_soft)) { text = "now" }, ui.lp(w = WRAP_CONTENT))
-            }, ui.lp(top = 6))
-        }, ui.lp(top = 12))
-
-        addView(ui.section("Running apps"), ui.lp(top = 26))
-        manager = buildManager()
-        addView(manager, ui.lp(top = 12))
-        unlock = buildUnlock()
-        addView(unlock, ui.lp(top = 12))
+                gravity = Gravity.CENTER_VERTICAL
+                appsCount = ui.text(20f, color(R.color.ink), ui.medium) { text = "Running apps" }
+                addView(appsCount, ui.lp(w = 0, weight = 1f))
+            })
+            manager = buildManager()
+            addView(manager, ui.lp(top = 12))
+            unlock = buildUnlock()
+            addView(unlock, ui.lp(top = 12))
+        }
+        addView(appsTab, ui.lp(top = 26))
         showManager(false)
     }
+
+    /** Free memory with full access; Boost on Android 13 and older without it; else the way to full access. */
+    private fun refreshAction() {
+        hero.hideAction()
+        when {
+            helper != null -> setDashButton(ui, mainButton, if (busy) "Freeing…" else "Free memory", R.drawable.ic_bolt) { freeMemory() }
+            canBoost -> setDashButton(ui, mainButton, if (busy) "Boosting…" else "Boost memory", R.drawable.ic_bolt) { boost() }
+            else -> setDashButton(ui, mainButton, "Set up full access", R.drawable.ic_lock) { host.showSettings("privileged") }
+        }
+        mainButton.alpha = if (busy) 0.6f else 1f
+    }
+
+    private fun say(text: String) = hero.say(text)
 
     // ---------- RAM manager (helper running) ----------
 
     private fun buildManager() = ui.column {
-        freeBtn = ui.action("Free memory", R.drawable.ic_bolt) { freeMemory() }
-        addView(freeBtn)
         addView(ui.row {
             chipApps = ui.pill("Apps", 0, 0).apply { minHeight = ui.dp(36); textSize = 13f }
             chipAll = ui.pill("All", 0, 0).apply { minHeight = ui.dp(36); textSize = 13f }
             addView(chipApps, ui.lp(w = WRAP_CONTENT))
             addView(chipAll, ui.lp(w = WRAP_CONTENT, start = 8))
             addView(ui.spacer(), ui.lp(w = 0, weight = 1f))
-            addView(ui.circleButton(R.drawable.ic_refresh, "Refresh", 36) { loadApps() }, ui.lp(w = WRAP_CONTENT))
-        }, ui.lp(top = 16))
+            addView(Guide.button(host, ui, "memory"), ui.lp(w = WRAP_CONTENT))
+            addView(ui.circleButton(R.drawable.ic_refresh, "Refresh", 36) { loadApps() }, ui.lp(w = WRAP_CONTENT, start = 8))
+        })
+        appsList = ui.column {
+            background = ui.rounded(color(R.color.glass), 22)
+            setPadding(ui.dp(14), ui.dp(4), ui.dp(10), ui.dp(4))
+        }
+        addView(appsList, ui.lp(top = 12))
         appsNote = ui.text(13f, color(R.color.ink_soft)) { setLineSpacing(ui.dp(2).toFloat(), 1f) }
-        addView(appsNote, ui.lp(top = 12))
-        appsList = ui.column {}
-        addView(appsList, ui.lp(top = 4))
+        addView(appsNote, ui.lp(top = 10))
     }
 
     private fun renderApps() {
@@ -172,9 +195,14 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
         chip(chipAll, "All (${running.size})", showSystem, true)
 
         val shown = if (showSystem) running else running.filter { !it.system }
+        appsCount.text = if (running.isEmpty()) "Running apps" else "Running apps (${shown.size})"
         appsList.removeAllViews()
-        for (app in shown) appsList.addView(appRow(app), ui.lp(top = 8))
-        if (shown.isEmpty() && loading) appsList.addView(ui.skeletonList(4, 42, bg = color(R.color.surface), gapDp = 8), ui.lp(top = 8))
+        shown.forEachIndexed { i, app ->
+            if (i > 0) appsList.addView(View(host).apply { setBackgroundColor(color(R.color.line)) },
+                LinearLayout.LayoutParams(-1, maxOf(1, ui.dp(0.5f))).apply { marginStart = ui.dp(56) })
+            appsList.addView(appRow(app))
+        }
+        if (shown.isEmpty() && loading) appsList.addView(ui.skeletonList(4, 42, bg = color(R.color.surface), gapDp = 8), ui.lp(top = 10))
         if (shown.isEmpty() && !loading) appsList.addView(ui.text(14f, color(R.color.ink_soft)) {
             text = if (showSystem) "Nothing is running." else "No downloaded apps are in memory right now."
             setPadding(ui.dp(12), ui.dp(16), ui.dp(12), ui.dp(16))
@@ -183,8 +211,8 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
 
     private fun appRow(app: RunningApp) = ui.row {
         gravity = Gravity.CENTER_VERTICAL
-        background = ui.pressable(ui.rounded(color(R.color.surface), 18))
-        setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10))
+        background = ui.pressable(ui.rounded(android.graphics.Color.TRANSPARENT, 16))
+        setPadding(0, ui.dp(10), 0, ui.dp(10))
         addView(ImageView(context).apply {
             setImageDrawable(app.icon?.constantState?.newDrawable(resources) ?: app.icon)
         }, ui.lp(w = ui.dp(42), h = ui.dp(42)))
@@ -225,7 +253,7 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
     /** Force stop: like App info › Force stop. The app starts again only when it's opened or called. */
     private fun stop(app: RunningApp) {
         busy = true
-        appsNote.text = "Stopping ${app.label}…"
+        say("Stopping ${app.label}…")
         background({
             val before = RamManager.availMem(host)
             RamManager.forceStop(host, app.pkg)
@@ -234,8 +262,8 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
         }) { r ->
             busy = false
             val freed = r.getOrNull()
-            appsNote.text = if (freed == null) "Couldn't stop ${app.label}: ${r.exceptionOrNull()?.message}"
-            else "Stopped ${app.label}" + (if (freed > 10_000_000) ", freed ${fmtSize(freed)}." else ".")
+            say(if (freed == null) "Couldn't stop ${app.label}: ${r.exceptionOrNull()?.message}"
+            else "Stopped ${app.label}" + (if (freed > 10_000_000) ", freed ${fmtSize(freed)}." else "."))
             loadApps(keepNote = true)
         }
     }
@@ -244,8 +272,7 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
     private fun freeMemory() {
         if (busy) return
         busy = true
-        ui.setEnabled(freeBtn, false)
-        ui.setLabel(freeBtn, "Freeing memory…")
+        refreshAction()
         background({
             val before = RamManager.availMem(host)
             RamManager.freeMemory(host)
@@ -253,14 +280,13 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
             RamManager.availMem(host) - before
         }) { r ->
             busy = false
-            ui.setLabel(freeBtn, "Free memory")
-            ui.setEnabled(freeBtn, true)
+            refreshAction()
             val freed = r.getOrNull()
-            appsNote.text = when {
+            say(when {
                 freed == null -> "Couldn't free memory: ${r.exceptionOrNull()?.message}"
-                freed < 20_000_000 -> "Memory was already in good shape. Nothing more to free right now."
-                else -> "Freed ${fmtSize(freed)} by closing apps in the background. They start again when you open them."
-            }
+                freed < 20_000_000 -> "Already in good shape. Nothing more to free."
+                else -> "Freed ${fmtSize(freed)}. Closed apps start again when you open them."
+            })
             sample()
             loadApps(keepNote = true)
         }
@@ -279,68 +305,46 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
                 return@background
             }
             running = list
-            if (!keepNote && !busy) appsNote.text = helperNote()
+            appsNote.text = helperNote() // results of Stop and Free memory show in the card above
             renderApps()
         }
     }
 
-    private fun helperNote(): String {
-        val total = running.sumOf { it.bytes }
-        // Each size is the app's resident memory, which counts memory shared with other apps (system
-        // libraries) once per app: added up it is more than the RAM in use, so no total is shown.
-        return "${running.size} apps are in memory. An app's size includes memory it shares with others, so the sizes add up to " +
-            "more than the RAM in use (${fmtSize(total)} together). Full access is on ${access?.how() ?: "through the helper"}. " +
-            "Tap an app for its App info."
-    }
+    /** Why the sizes add up to more than the RAM in use: Settings › User guide. */
+    private fun helperNote(): String =
+        "${running.size} in memory · full access ${access?.how() ?: "through the helper"} · tap one for App info"
 
     // ---------- turning it on (no helper) ----------
 
-    private fun buildUnlock() = ui.column {
-        addView(ui.glassCard(16) {
-            addView(ui.cardHeader(R.drawable.ic_lock, "See and stop running apps").also {
-                it.second.text = "Needs privileged access"
-            }.first)
-            addView(ui.text(14f, color(R.color.ink)) {
-                setLineSpacing(ui.dp(2).toFloat(), 1f)
-                text = "Android only lets an app see its own processes. To list the apps in memory and stop them, " +
-                    "this app borrows the rights of ADB (or root).\n\n" +
-                    "Without a computer: with the Shizuku app (Settings › Privileged access).\n\n" +
-                    "With a computer: connect this phone to Andromon and click “Turn on” next to " +
-                    "“Phone RAM manager” on its Shizuku page. It stays on until the phone restarts, " +
-                    "even after you unplug."
-            }, ui.lp(top = 14))
-            unlockNote = ui.text(13f, color(R.color.ink_soft)) { visibility = View.GONE }
-            addView(unlockNote, ui.lp(top = 10))
-            addView(ui.pill("Use Shizuku", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_key) { host.showSettings("privileged") },
-                ui.lp(w = WRAP_CONTENT, top = 12))
-            if (ShellHelperClient.hasSu()) {
-                rootBtn = ui.pill("Use root instead", color(R.color.fab), color(R.color.on_fab), R.drawable.ic_shield) { startRoot() }
-                addView(rootBtn, ui.lp(w = WRAP_CONTENT, top = 12))
-            }
-        })
-
-        if (canBoost) {
-            boost = ui.action("Boost memory", R.drawable.ic_bolt) { boost() }
-            addView(boost, ui.lp(top = 18))
+    /** Without full access: one line, Set up, and the guide for the why and how. */
+    private fun buildUnlock() = ui.glassCard(16) {
+        val (head, sub) = ui.cardHeader(R.drawable.ic_lock, "Full access") {
+            addView(Guide.button(host, ui, "memory"), ui.lp(w = WRAP_CONTENT, start = 8))
+            addView(ui.smallPill("Set up", filled = true) { host.showSettings("privileged") }, ui.lp(w = WRAP_CONTENT, start = 8))
         }
-        val (row, label) = ui.insight(R.drawable.ic_info, color(R.color.yellow), if (canBoost) null else ::openDeveloperOptions)
-        insight = label
-        insight.text = if (canBoost)
-            "Without full access, Boost closes apps that are running in the background. They start again when you open them."
-        else
-            "Android 14 and later don't let apps close other apps without full access. " +
-                "Tap to stop apps yourself in Developer options › Running services."
-        addView(row, ui.lp(top = 14))
+        sub.text = "To see and stop apps"
+        addView(head)
+        // Other ways, only where they apply: root, or stopping apps by hand on Android 14 and later.
+        val more = ui.row {
+            if (ShellHelperClient.hasSu()) {
+                rootBtn = ui.smallPill("Use root") { startRoot() }
+                addView(rootBtn, ui.lp(w = WRAP_CONTENT))
+            }
+            if (!canBoost) addView(ui.smallPill("Running services") { openDeveloperOptions() }, ui.lp(w = WRAP_CONTENT, start = if (childCount > 0) 8 else 0))
+        }
+        if (more.childCount > 0) addView(more, ui.lp(top = 12))
+        unlockNote = ui.text(13f, color(R.color.ink_soft)) { visibility = View.GONE }
+        addView(unlockNote, ui.lp(top = 10))
     }
 
     private fun startRoot() {
         val btn = rootBtn ?: return
         ui.setEnabled(btn, false)
-        ui.setLabel(btn, "Waiting for root…")
+        ui.setLabel(btn, "Waiting…")
         setUnlockNote("Allow Andromon Companion in your root app if it asks.")
         background({ ShellHelperClient.startWithRoot(host) }) { r ->
             ui.setEnabled(btn, true)
-            ui.setLabel(btn, "Use root instead")
+            ui.setLabel(btn, "Use root")
             if (r.getOrNull() == true) { setUnlockNote(""); checkHelper() }
             else setUnlockNote("Root wasn't granted" + (r.exceptionOrNull()?.message?.let { ": $it" } ?: "."))
         }
@@ -369,7 +373,9 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
 
     private fun showManager(on: Boolean) {
         manager.visibility = if (on) View.VISIBLE else View.GONE
+        if (!on) appsCount.text = "Running apps"
         unlock.visibility = if (on) View.GONE else View.VISIBLE
+        refreshAction()
         if (on) { appsNote.text = ""; renderApps() }
     }
 
@@ -401,19 +407,31 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
         if (samples.size > 60) samples.removeAt(0)
         chart.values = samples
 
-        ring.fraction = fraction
-        pct.text = ui.percent((fraction * 100).toInt())
-        big.text = "${String.format("%.1f", used / 1e9)} GB of ${String.format("%.0f", Math.ceil(m.totalMem / 1e9))} GB"
-        available.value.text = sizeParts(m.availMem).let { ui.withUnit(it.first, it.second) }
+        ram.ring.fraction = fraction
+        ram.figure.text = "${(fraction * 100).toInt()}%"
+        ram.view.contentDescription = "${(fraction * 100).toInt()}% of the memory in use"
+        hero.title.text = "${String.format("%.1f", used / 1e9)} GB in use"
+        hero.sub.text = "of ${String.format("%.0f", Math.ceil(m.totalMem / 1e9))} GB · ${fmtSize(m.availMem)} free"
         val (swapTotal, swapFree) = readSwap()
-        swap.value.text = if (swapTotal > 0) sizeParts(swapTotal - swapFree).let { ui.withUnit(it.first, it.second) } else "Off"
+        hero.detail("")
+        strip[0].text = fmtSize(m.availMem)
+        strip[1].text = "${samples.average().toInt()}%"
+        strip[2].text = "${samples.max().toInt()}%"
+        strip[3].text = if (swapTotal > 0) fmtSize(swapTotal - swapFree) else "Off"
+        dTotal.text = fmtSize(m.totalMem)
+        dAvail.text = fmtSize(m.availMem)
+        dUsed.text = "${fmtSize(used)} · ${(fraction * 100).toInt()}%"
+        dThreshold.text = "${fmtSize(m.threshold)} free"
+        dSwap.text = if (swapTotal > 0) "${fmtSize(swapTotal - swapFree)} of ${fmtSize(swapTotal)}" else "Off"
+        dLow.text = if (m.lowMemory) "Yes" else "No"
 
-        status.text = when {
-            m.lowMemory -> "Low · Android is closing apps"
-            fraction < 0.7f -> "Normal · plenty of free memory"
-            fraction < 0.85f -> "Busy · memory is fairly full"
-            else -> "Full · Android may close background apps"
+        val (label, dot) = when {
+            m.lowMemory -> "Low" to R.color.danger
+            fraction < 0.7f -> "Normal" to R.color.good
+            fraction < 0.85f -> "Busy" to R.color.peach_dot
+            else -> "Full" to R.color.danger
         }
+        hero.status(label, dot)
     }
 
     /** SwapTotal / SwapFree from /proc/meminfo, in bytes (zRAM on most phones). */
@@ -429,9 +447,9 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
     /** Without the helper, on Android 13 and older: close background apps the old way. */
     @Suppress("DEPRECATION")
     private fun boost() {
-        val b = boost ?: return
-        ui.setEnabled(b, false)
-        ui.setLabel(b, "Boosting…")
+        if (busy) return
+        busy = true
+        refreshAction()
         background({
             val before = memInfo().availMem
             val pm = host.packageManager
@@ -446,14 +464,14 @@ internal class MemoryScreen(host: MainActivity) : Screen(host) {
             Thread.sleep(1500)
             memInfo().availMem - before
         }) { r ->
-            ui.setLabel(b, "Boost memory")
-            ui.setEnabled(b, true)
+            busy = false
+            refreshAction()
             val freed = r.getOrNull()
-            insight.text = when {
+            say(when {
                 freed == null -> "Boost failed: ${r.exceptionOrNull()?.message}"
-                freed < 20_000_000 -> "Memory was already in good shape. Nothing more to free right now."
+                freed < 20_000_000 -> "Already in good shape. Nothing more to free."
                 else -> "Freed ${fmtSize(freed)} by closing apps in the background."
-            }
+            })
             sample()
         }
     }

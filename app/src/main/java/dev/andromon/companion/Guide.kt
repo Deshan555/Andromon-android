@@ -6,11 +6,12 @@ package dev.andromon.companion
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Settings › User guide: the how-to steps and explanations, so the PC link and Transfer screens
- * can stay short. Each topic is a row that opens to show its steps and notes. Other screens link
+ * Settings › User guide: the how-to steps and explanations, so PC link, Transfer and the tool
+ * screens can stay short. Each topic is a row that opens to show its steps and notes. Other screens link
  * to one topic with [open] (their small "Guide" buttons).
  */
 internal object Guide {
@@ -61,6 +62,14 @@ internal object Guide {
             "Android needs the Nearby devices permission for it (Android 12 and older: location access and Location turned on; your location isn't used).",
             "Some phones can't host a private Wi‑Fi while they're connected to Wi‑Fi.",
         )),
+        Topic("memory", R.drawable.ic_memory, "Running apps and freeing memory", notes = listOf(
+            "Android only lets an app see its own processes. To list the apps in memory and stop them, this app borrows the rights of ADB (or root).",
+            "Without a computer: use the Shizuku app (Settings › Privileged access).",
+            "With a computer: connect this phone to Andromon and click Turn on next to Phone RAM manager on its Shizuku page. It stays on until the phone restarts, even after you unplug.",
+            "Free memory closes every app in the background, not the one you're using, the keyboard or the home screen. Closed apps start again when you open them.",
+            "Without full access, Boost (Android 13 and older) closes background apps the old way. On Android 14 and later, stop apps yourself in Developer options › Running services.",
+            "An app's size includes memory it shares with other apps, so the sizes add up to more than the RAM in use.",
+        )),
         Topic("access", R.drawable.ic_lock, "What the computer can read", notes = listOf(
             "Allow each kind of data on the PC link screen, under “What the computer can read”.",
             "Android only allows message and call-log access when Andromon installs this app over USB, not when the APK is opened on the phone.",
@@ -78,6 +87,7 @@ internal object Guide {
     /** Topic to open the next time the guide is shown (from a "Guide" button on another screen). */
     private var pending: String? = null
     private val toggles = HashMap<String, (Boolean) -> Unit>()
+    private val views = HashMap<String, View>()
 
     /** Opens Settings › User guide at [topic]. */
     fun open(host: MainActivity, topic: String) {
@@ -91,11 +101,25 @@ internal object Guide {
         val id = pending ?: return
         pending = null
         toggles.forEach { (k, t) -> t(k == id) }
+        views[id]?.let { v -> v.post { scrollTo(v) } }
+    }
+
+    /** Scrolls the page so [v] sits near the top (a topic far down the list would open off screen). */
+    private fun scrollTo(v: View) {
+        var y = 0
+        var cur: View = v
+        while (true) {
+            val parent = cur.parent as? View ?: return
+            y += cur.top
+            if (parent is ScrollView) { parent.smoothScrollTo(0, (y - 12 * v.resources.displayMetrics.density).toInt().coerceAtLeast(0)); return }
+            cur = parent
+        }
     }
 
     /** The guide's topics, in one card. */
     fun build(host: MainActivity, ui: Ui): View = ui.glassCard(6) {
         toggles.clear()
+        views.clear()
         TOPICS.forEachIndexed { i, topic -> addView(topicView(host, ui, topic), if (i == 0) ui.lp() else ui.lp(top = 2)) }
     }
 
@@ -123,6 +147,7 @@ internal object Guide {
         set(false)
         head.setOnClickListener { set(body.visibility != View.VISIBLE) }
         toggles[topic.id] = ::set
+        views[topic.id] = this
     }
 
     private fun step(ui: Ui, n: Int, text: String) = ui.row {

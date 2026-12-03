@@ -48,7 +48,7 @@ import kotlin.math.sin
  * colour-blocked tool screens with big headings, glass cards and black pill buttons. Plain
  * framework views and drawables only, so the APK stays small (no AndroidX, no Compose).
  */
-internal class Ui(private val ctx: Context) {
+internal class Ui(val ctx: Context) {
 
     private val density = ctx.resources.displayMetrics.density
 
