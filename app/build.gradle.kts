@@ -25,11 +25,11 @@ android {
         minSdk = 26          // Android 8.0: foreground-service start API used by the PC
         targetSdk = 36
         // Keep in sync with COMPANION_VERSION in pc/src/app.js
-        versionCode = 39
-        versionName = "2.0.1"
+        versionCode = 40
+        versionName = "2.1.0"
         // The release's build number, shown next to the version (Settings › About, Tools). Separate from
         // versionCode, which only goes up and is what Android and the PC compare.
-        buildConfigField("int", "BUILD_NUMBER", "13")
+        buildConfigField("int", "BUILD_NUMBER", "14")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
         buildConfigField("boolean", "GIT_DIRTY", gitDirty.toString())
     }
