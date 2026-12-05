@@ -1,1 +1,1 @@
-Version 2.1.0 (build 14). A new icon, a redesigned PC link screen and tool screens, send videos and apps over Wi-Fi too, colours that follow your computer, a user guide in Settings, and a fix for links that stopped answering.
+Version 2.0.2 (build 14). A new icon, a redesigned PC link screen and tool screens, send videos and apps over Wi-Fi too, colours that follow your computer, a user guide in Settings, and a fix for links that stopped answering.
